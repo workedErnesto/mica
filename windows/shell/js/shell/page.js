@@ -38,12 +38,14 @@ export function ErrorPage(tab) {
   return h('div', { class: 'error-page', key: 'error', enter: 'fade', exit: 'fade' },
     h('div', { class: 'error-column' },
       h('span', { class: 'error-icon' }, icon(symbol, 18)),
-      h('div', { class: 'error-title' }, tab.phase === 'terminated' ? T("страница остановлена", "Страница остановлена") : T("страница недоступна", "Страница недоступна")),
-      tab.host ? h('div', { class: 'error-host selectable' }, tab.host) : null,
+      h('div', { class: 'error-title' }, tab.phase === 'terminated' ? T("страница остановлена", "Страница остановлена") : error.certificate ? T("сертификат сайта не прошёл проверку", "Сертификат сайта не прошёл проверку") : T("страница недоступна", "Страница недоступна")),
+      tab.host ? h('div', { class: 'error-host selectable' }, error.certificateOrigin || tab.host) : null,
       h('div', { class: 'error-text selectable' }, error.message),
+      error.certificateOrigin ? h('div', { class: 'error-text' }, T("вы можете открыть сайт на свой риск.", "Вы можете открыть сайт на свой риск.")) : null,
       h('div', { class: 'row', style: { gap: '8px', 'margin-top': '8px' } },
         Button(tab.phase === 'terminated' ? T("восстановить", "Восстановить") : T("повторить", "Повторить"), { kind: 'primary', onClick: () => send('tab.reload', { id: tab.id }) }),
-        Button(T("назад", "Назад"), { disabled: !tab.canBack, onClick: () => send('tab.back', { id: tab.id }) }))));
+        Button(T("назад", "Назад"), { disabled: !tab.canBack, onClick: () => send('tab.back', { id: tab.id }) })),
+      error.certificateOrigin ? Button(T("перейти на свой риск…", "Перейти на свой риск…"), { onClick: () => send('tab.certificateException', { id: tab.id }) }) : null));
 }
 
 export { cx };

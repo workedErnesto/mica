@@ -23,6 +23,9 @@ final class Store: ObservableObject {
     @Published var permissions: [SitePermission] { didSet { save(permissions, "permissions.json") } }
     /// Sites that open a kind of app link without asking. Incognito windows never add to it.
     @Published var appLinks: [AppLinkPermission] { didSet { save(appLinks, "app-links.json") } }
+    // WebKit can reuse an accepted transport without calling its trust delegate again.
+    var usedCertificateExceptions: [String: String] = [:]
+    var certificateExceptions: [String: String] { didSet { save(certificateExceptions, "certificate-exceptions.json") } }
     @Published var downloadRecords: [DownloadRecord] { didSet { save(downloadRecords, "downloads.json") } }
     /// A problem to tell the user. Shown once in the window in front, or in the first window when it opens.
     @Published var issue: String?
@@ -75,6 +78,7 @@ final class Store: ObservableObject {
         history = read([Visit].self, "history.json") ?? []
         permissions = read([SitePermission].self, "permissions.json") ?? []
         appLinks = read([AppLinkPermission].self, "app-links.json") ?? []
+        certificateExceptions = read([String: String].self, "certificate-exceptions.json") ?? [:]
         textStyle = TextStyle(Profiles.resolve(nil, in: profiles).look.applied(to: loaded))
         unreadableFiles = Set(loadIssues.map { String($0.prefix { $0 != ":" }) })
         if !loadIssues.isEmpty { issue = "mica: " + loadIssues.joined(separator: "\n") }
@@ -211,7 +215,7 @@ final class Store: ObservableObject {
             for t in model.tabs where TabPolicy.shouldLoadOnRestore(t.saved, selected: saved.selected, preferences: preferences) { t.ensureLoaded() }
         } else {
             // A new window of a profile opens with that profile's pinned tabs, loaded when first selected.
-            if !privateMode { for pin in self.profile(profileID).pinned { _ = model.add(saved: SavedTab(url: pin.url, title: pin.title, pinned: true), activate: false, restored: true) } }
+            if !privateMode { for pin in self.profile(profileID).pinned { _ = model.add(saved: SavedTab(url: pin.url, title: pin.title, pinned: true, frozen: pin.frozen), activate: false, restored: true) } }
             _ = model.add()
         }
         if !privateMode { extensions.controller.didOpenWindow(model) }
@@ -265,7 +269,7 @@ final class Store: ObservableObject {
         // Icons are not dated, so any history or cache clearing forgets all of them.
         if choice.history || choice.cache { favicons.clear() }
         if choice.permissions {
-            permissions = []; appLinks = []
+            permissions = []; appLinks = []; certificateExceptions = [:]
             for window in windows { for tab in window.model.tabs { tab.webView?.setCameraCaptureState(.none, completionHandler: nil); tab.webView?.setMicrophoneCaptureState(.none, completionHandler: nil); NotificationBridge.push(tab) } }
         }
         var types = Set<String>()

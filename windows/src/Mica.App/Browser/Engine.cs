@@ -8,6 +8,8 @@ namespace Mica.App;
 /// windows share nothing with each other or with normal windows (macOS: one .nonPersistent store per window).</summary>
 public sealed partial class Engine(Store store)
 {
+    // A once-only decision must be checked before the engine can reuse an accepted connection.
+    internal Dictionary<string, string> UsedCertificateExceptions { get; } = [];
     public CoreWebView2Environment? Environment { get; private set; }
     public CoreWebView2Profile? NormalProfile { get; set; }
     public string NormalProfileName => Program.QA ? "mica-qa" : "mica";

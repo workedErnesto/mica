@@ -19,6 +19,12 @@ final class SharedVectorTests: XCTestCase {
         case "navigation": return URL(string: c["url"] as! String).map { AddressParser.navigable($0, mainFrame: c["mainFrame"] as! Bool) } ?? false
         case "origin": return Origin.string(URL(string: c["url"] as! String)) ?? NSNull()
         case "localFile": return URL(string: c["url"] as! String).map(AddressParser.openableFile) ?? false
+        case "tabRestore":
+            let tab = SavedTab(url: URL(string: "https://example.com"), frozen: c["frozen"] as? Bool)
+            var preferences = Preferences()
+            preferences.lazyRestore = c["lazy"] as! Bool
+            preferences.eagerHosts = c["eager"] as! Bool ? ["example.com"] : []
+            return TabPolicy.shouldLoadOnRestore(tab, selected: c["selected"] as! Bool ? tab.id : nil, preferences: preferences)
         case "externalScheme": return URL(string: c["url"] as! String).map(AddressParser.external) ?? false
         case "appLinkAllowed":
             let list = (c["allowed"] as! [[String]]).map { AppLinkPermission(origin: $0[0], scheme: $0[1]) }

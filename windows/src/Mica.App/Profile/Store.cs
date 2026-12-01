@@ -23,6 +23,7 @@ public sealed partial class Store
     public List<SitePermission> Permissions { get; private set; }
     /// <summary>Sites that open a kind of app link without asking. Incognito windows never add to it.</summary>
     public List<AppLinkPermission> AppLinks { get; private set; }
+    public Dictionary<string, string> CertificateExceptions { get; private set; }
     public List<DownloadRecord> DownloadRecords { get; private set; }
     string? issue;
     /// <summary>A problem to tell the user. Shown once in the question card of the window in front, or of the first
@@ -81,6 +82,7 @@ public sealed partial class Store
         History = Read<List<Visit>>("history.json") ?? [];
         Permissions = Read<List<SitePermission>>("permissions.json") ?? [];
         AppLinks = Read<List<AppLinkPermission>>("app-links.json") ?? [];
+        CertificateExceptions = Read<Dictionary<string, string>>("certificate-exceptions.json") ?? [];
         if (issues.Count > 0) Issue = "mica: " + string.Join("\n", issues);
         if (Program.QA) { Preferences.OnboardingComplete = true; Preferences.Restore = false; }
         Engine = new Engine(this);
@@ -315,7 +317,7 @@ public sealed partial class Store
         else
         {
             // A new window of a profile opens with that profile's pinned tabs, loaded when first selected.
-            if (!privateMode) foreach (var pin in Profile(profileId).Pinned) model.Add(new SavedTab { Url = pin.Url, Title = pin.Title, Pinned = true }, activate: false, restored: true);
+            if (!privateMode) foreach (var pin in Profile(profileId).Pinned) model.Add(new SavedTab { Url = pin.Url, Title = pin.Title, Pinned = true, Frozen = pin.Frozen }, activate: false, restored: true);
             model.Add();
         }
         window.Activate();
@@ -398,6 +400,12 @@ public sealed partial class Store
         Save(AppLinks, "app-links.json"); PermissionsChanged?.Invoke();
     }
 
+    public void AllowCertificate(string origin, string fingerprint)
+    {
+        CertificateExceptions[origin] = fingerprint;
+        Save(CertificateExceptions, "certificate-exceptions.json");
+    }
+
     public async Task ClearAsync(ClearChoice choice)
     {
         var now = DateTimeOffset.Now;
@@ -405,7 +413,13 @@ public sealed partial class Store
         if (choice.History) SetHistory(HistoryOps.Removing(History, start));
         // Icons are not dated, so any history or cache clearing forgets all of them.
         if (choice.History || choice.Cache) Favicons.Clear();
-        if (choice.Permissions) { Permissions = []; Save(Permissions, "permissions.json"); AppLinks = []; Save(AppLinks, "app-links.json"); PermissionsChanged?.Invoke(); }
+        if (choice.Permissions)
+        {
+            Permissions = []; Save(Permissions, "permissions.json");
+            AppLinks = []; Save(AppLinks, "app-links.json");
+            CertificateExceptions = []; Save(CertificateExceptions, "certificate-exceptions.json");
+            PermissionsChanged?.Invoke();
+        }
         var kinds = (CoreWebView2BrowsingDataKinds)0;
         if (choice.SiteData) kinds |= CoreWebView2BrowsingDataKinds.AllDomStorage | CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.ServiceWorkers;
         if (choice.Cache) kinds |= CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage;

@@ -118,9 +118,39 @@ import MicaCore
         await notificationChecks(browser, tab)
         let saved = browser.snapshot
         let restored = store.newWindow(saved: saved)
-        check("lazy restore loads selected only", restored.tabs.filter { $0.webView != nil }.count == 1)
+        let selectedRestored = await wait({ restored.selected?.webView != nil })
+        check("lazy restore loads selected only", selectedRestored && restored.tabs.filter { $0.webView != nil }.count == 1)
         check("restored state distinct", restored.tabs.contains { $0.phase == .restored })
         restored.controller?.window?.close()
+        let frozenTab = browser.add()
+        await fixture(frozenTab, number: 62)
+        let address = frozenTab.url
+        weak var frozenView = frozenTab.webView
+        let nextTab = browser.add(activate: false)
+        browser.toggleFreeze(frozenTab)
+        check("freezing the selected tab selects the next tab", browser.selected === nextTab)
+        let snapshot = browser.snapshot
+        let restoredFrozen = store.newWindow(saved: snapshot)
+        let restoredTab = restoredFrozen.tabs.first { $0.id == frozenTab.id }
+        check("frozen tab survives session restore without a web view",
+              address != nil && frozenTab.url == address && frozenTab.box == nil &&
+              restoredTab?.phase == .frozen && restoredTab?.webView == nil)
+        restoredFrozen.controller?.window?.close()
+        check("freezing releases the WKWebView", await wait({ frozenView == nil }))
+        browser.select(frozenTab)
+        let thawed = await wait({ frozenTab.phase == .live && frozenTab.webView != nil })
+        check("selecting a frozen tab creates a fresh web view at the same address",
+              thawed && browser.selected === frozenTab && frozenTab.url == address)
+        browser.select(nextTab)
+        browser.toggleFreeze(frozenTab)
+        check("freezing a background tab preserves selection", browser.selected === nextTab && frozenTab.phase == .frozen)
+        browser.close(nextTab)
+        let countBeforeFreeze = browser.tabs.count
+        browser.toggleFreeze(frozenTab)
+        check("freezing the last selected tab creates a start tab",
+              browser.tabs.count == countBeforeFreeze + 1 && browser.selected === browser.tabs.last && browser.selected?.url == nil)
+        browser.close(frozenTab)
+        if let startTab = browser.selected { browser.close(startTab) }
         // Compile AND execute a real content rule. This check is independent of external network availability.
         do {
             let rule = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "mica-qa-execution", encodedContentRuleList: "[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\"#alive\"}}]")
@@ -151,7 +181,42 @@ import MicaCore
         check("failed navigation preserves address", rejected.url == badCertificate)
         rejected.reload()
         _ = await wait({ rejected.navigationFailure != nil }, seconds: 15)
-        check("retry remains secure and retains address", rejected.url == badCertificate && rejected.navigationFailure != nil && !rejected.secure)
+        check("retry still rejects the invalid certificate and retains address", rejected.url == badCertificate && rejected.navigationFailure != nil && !rejected.secure)
+        let origin = Origin.string(badCertificate)!
+        let previousException = store.certificateExceptions[origin]
+        rejected.confirmCertificateException()
+        check("TLS warning opens a mica dialog with three choices and safe default",
+              browser.alerts.first?.buttons.count == 3 && browser.alerts.first?.defaultToCancel == true)
+        browser.answerAlert(0)
+        check("cancel keeps the TLS warning and saves no exception",
+              rejected.certificateWarning != nil && store.certificateExceptions[origin] == previousException)
+        rejected.confirmCertificateException()
+        browser.answerAlert(2)
+        let allowedOnce = await wait({ rejected.error == nil && !rejected.loading && rejected.webView?.title?.isEmpty == false })
+        check("allow once opens the real page with an insecure indicator",
+              allowedOnce && !rejected.secure && store.certificateExceptions[origin] == previousException, rejected.error ?? "")
+        rejected.reloadFromOrigin()
+        let warnedAgain = await wait({ rejected.certificateWarning != nil })
+        check("a new navigation after allow once asks again", warnedAgain)
+        rejected.confirmCertificateException()
+        browser.answerAlert(1)
+        let allowedAlways = await wait({ rejected.error == nil && !rejected.loading && rejected.webView?.title?.isEmpty == false })
+        let savedFingerprint = store.certificateExceptions[origin]
+        let savedExceptions = try? Persistence.read([String: String].self, at: store.root.appendingPathComponent("certificate-exceptions.json"))
+        check("always allow saves the certificate fingerprint and keeps the insecure indicator",
+              allowedAlways && !rejected.secure && savedFingerprint != nil && savedExceptions?[origin] == savedFingerprint, rejected.error ?? "")
+        let reopened = browser.add(saved: SavedTab(url: badCertificate))
+        let allowedOnAnotherTab = await wait({ reopened.error == nil && !reopened.loading && reopened.webView?.title?.isEmpty == false })
+        check("saved exception applies in a new tab", allowedOnAnotherTab && !reopened.secure, reopened.error ?? "")
+        browser.close(reopened)
+        let incognito = store.newWindow(privateMode: true)
+        if let tab = incognito.selected {
+            tab.load(badCertificate)
+            let privateWarning = await wait({ tab.certificateWarning != nil })
+            check("incognito ignores the normal profile's certificate exception", privateWarning, tab.error ?? "")
+        }
+        incognito.controller?.window?.close()
+        store.certificateExceptions[origin] = previousException
         browser.close(rejected)
         if store.extensions.records.contains(where: { $0.name == "Dark Reader" && store.extensions.contexts[$0.id] != nil }) {
             let themed = browser.add(saved: SavedTab(url: URL(string: "https://webrtc.github.io/samples/src/content/getusermedia/gum/")))

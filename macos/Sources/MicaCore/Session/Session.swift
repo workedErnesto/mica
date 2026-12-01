@@ -5,10 +5,14 @@ public struct SavedTab: Codable, Equatable, Identifiable, Sendable {
     public var url: URL?
     public var title: String
     public var pinned: Bool
+    /// Absent in sessions saved before manual tab freezing.
+    public var frozen: Bool?
     /// App-scoped security-scoped bookmark of a local file the system opened in mica (`AddressParser.openableFile`).
     /// It carries the sandbox permission across relaunches; without it a restored file tab explains how to reopen the file.
     public var access: Data?
-    public init(id: UUID = UUID(), url: URL? = nil, title: String = "", pinned: Bool = false, access: Data? = nil) { self.id = id; self.url = url; self.title = title; self.pinned = pinned; self.access = access }
+    public init(id: UUID = UUID(), url: URL? = nil, title: String = "", pinned: Bool = false, access: Data? = nil, frozen: Bool? = nil) {
+        self.id = id; self.url = url; self.title = title; self.pinned = pinned; self.access = access; self.frozen = frozen
+    }
 }
 
 public struct SavedWindow: Codable, Equatable, Sendable {

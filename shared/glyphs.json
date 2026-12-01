@@ -90,6 +90,7 @@
     "sidebar.right": "E90D",
     "sidebar.squares.left": "E90C",
     "slider.horizontal.3": "E9E9",
+    "snowflake": "E9CA",
     "square.and.arrow.down": "E74E",
     "square.and.arrow.down.on.square": "E8B5",
     "square.and.arrow.up": "E72D",
@@ -108,5 +109,8 @@
     "wrench.and.screwdriver": "E90F",
     "xmark": "E711",
     "xmark.circle.fill": "EB90"
+  },
+  "shellPaths": {
+    "snowflake": "M10 2.5v15M3.5 6.25l13 7.5M3.5 13.75l13-7.5M8 3.5l2 2 2-2M8 16.5l2-2 2 2M3.4 8.5l2.7-.7-.7-2.7M16.6 11.5l-2.7.7.7 2.7M3.4 11.5l2.7.7-.7 2.7M16.6 8.5l-2.7-.7.7-2.7"
   }
 }

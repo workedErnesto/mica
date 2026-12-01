@@ -2471,6 +2471,42 @@
       ]
     }
   ],
+  "tabRestore" : [
+    {
+      "eager" : false,
+      "expect" : true,
+      "lazy" : true,
+      "selected" : true
+    },
+    {
+      "eager" : false,
+      "expect" : false,
+      "frozen" : true,
+      "lazy" : true,
+      "selected" : true
+    },
+    {
+      "eager" : false,
+      "expect" : false,
+      "frozen" : true,
+      "lazy" : false,
+      "selected" : false
+    },
+    {
+      "eager" : true,
+      "expect" : false,
+      "frozen" : true,
+      "lazy" : true,
+      "selected" : false
+    },
+    {
+      "eager" : true,
+      "expect" : true,
+      "frozen" : false,
+      "lazy" : true,
+      "selected" : false
+    }
+  ],
   "version" : [
     {
       "a" : "0.3.0",

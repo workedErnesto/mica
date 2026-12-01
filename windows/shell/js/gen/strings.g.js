@@ -2469,9 +2469,9 @@ export const english = {
 "no access requested",
 "no access requested"
 ],
-"Камера, микрофон, уведомления и ссылки в приложениях, за всё время: у решений нет даты": [
-"camera, microphone, notifications and app links, for all time: decisions have no date",
-"Camera, microphone, notifications and app links, for all time: decisions have no date"
+"Камера, микрофон, уведомления, ссылки в приложениях и исключения для сертификатов. За всё время.": [
+"camera, microphone, notifications, app links and certificate exceptions. for all time.",
+"Camera, microphone, notifications, app links and certificate exceptions. For all time."
 ],
 "Закрыть все": [
 "close all tabs",
@@ -3056,5 +3056,41 @@ export const english = {
 "Проверить элемент": [
 "inspect element",
 "Inspect element"
+],
+"Зафризить": [
+"freeze",
+"Freeze"
+],
+"Разфризить": [
+"unfreeze",
+"Unfreeze"
+],
+"Вкладка зафрижена": [
+"tab frozen",
+"Tab frozen"
+],
+"Сертификат сайта не прошёл проверку": [
+"the site’s certificate couldn’t be verified",
+"The site’s certificate couldn’t be verified"
+],
+"Вы можете открыть сайт на свой риск.": [
+"you can open the site at your own risk.",
+"You can open the site at your own risk."
+],
+"Перейти на свой риск…": [
+"proceed at your own risk…",
+"Proceed at your own risk…"
+],
+"Открыть сайт с ошибкой сертификата?": [
+"open site with a certificate error?",
+"Open site with a certificate error?"
+],
+"Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены.": [
+"the site’s identity couldn’t be verified. passwords and other data could be intercepted.",
+"The site’s identity couldn’t be verified. Passwords and other data could be intercepted."
+],
+"Разрешить всегда для этого сайта": [
+"always allow for this site",
+"Always allow for this site"
 ]
 };

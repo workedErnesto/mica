@@ -24,6 +24,10 @@ public class SharedVectorTests
             case "navigation": return AddressParser.Navigable(S("url"), B("mainFrame"));
             case "origin": return Origin.Of(S("url"));
             case "localFile": return AddressParser.OpenableFile(S("url"));
+            case "tabRestore":
+                var tab = new SavedTab { Url = "https://example.com", Frozen = c["frozen"]?.GetValue<bool>() ?? false };
+                var restore = new Preferences { LazyRestore = B("lazy"), EagerHosts = B("eager") ? ["example.com"] : [] };
+                return TabPolicy.ShouldLoadOnRestore(tab, B("selected") ? tab.Id : null, restore);
             case "externalScheme": return AddressParser.External(S("url"));
             case "appLinkAllowed":
                 var allowed = c["allowed"]!.AsArray().Select(x => new AppLinkPermission { Origin = x![0]!.GetValue<string>(), Scheme = x[1]!.GetValue<string>() }).ToList();

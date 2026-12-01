@@ -43,7 +43,7 @@ final class PasswordBridge: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let tab, let owner = tab.owner, !owner.privateMode, owner.selectedID == tab.id,
               let view = tab.webView, message.frameInfo.isMainFrame,
-              let origin = Origin.string(message.frameInfo.request.url), Origin.secure(origin),
+              !tab.certificateExceptionInUse, let origin = Origin.string(message.frameInfo.request.url), Origin.secure(origin),
               origin == Origin.string(view.url), let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         let id = (body["id"] as? NSNumber)?.intValue

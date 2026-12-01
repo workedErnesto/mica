@@ -18,6 +18,7 @@ public static class Dialogs
         /// <summary>Text fields: label and whether it hides what is typed; their values come back with the answer.</summary>
         public IReadOnlyList<(string Label, string Value, bool Secret)>? Fields { get; init; }
         public bool Destructive { get; init; }
+        public bool DefaultToCancel { get; init; }
         /// <summary>A password question: the shell draws the site's icon with a key and the account or password on a plate.</summary>
         public PasswordCard? Password { get; init; }
         /// <summary>A page's dialog or permission question: the shell draws that site's icon. mica's own questions have no icon.</summary>
@@ -54,8 +55,8 @@ public static class Dialogs
     }
 
     /// <summary>Returns the index of the chosen button, 0 when closed with Esc.</summary>
-    public static async Task<int> Ask(BrowserWindow? window, string title, string detail, IReadOnlyList<string> buttons, bool destructive = false, PasswordCard? password = null, string? site = null) =>
-        (await Present(window, new Question { Title = title, Text = detail, Buttons = buttons, Destructive = destructive, Password = password, Site = site })).Index;
+    public static async Task<int> Ask(BrowserWindow? window, string title, string detail, IReadOnlyList<string> buttons, bool destructive = false, PasswordCard? password = null, string? site = null, bool defaultToCancel = false) =>
+        (await Present(window, new Question { Title = title, Text = detail, Buttons = buttons, Destructive = destructive, Password = password, Site = site, DefaultToCancel = defaultToCancel })).Index;
 
     /// <summary>The same question with a switch under the buttons (<paramref name="remember"/> is its label).</summary>
     public static async Task<(int Index, bool Remember)> AskRemembering(BrowserWindow? window, string title, string detail, IReadOnlyList<string> buttons, string? remember)

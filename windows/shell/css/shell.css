@@ -105,7 +105,9 @@
 .tab.h:not(.selected):hover .tab-main { background: var(--pressed); }
 .tab.restored .tab-main { color: var(--text3); }
 .tab.selected .tab-main { background: var(--selected); color: var(--ink); font-weight: 500; box-shadow: var(--shadow-lift); }
+.tab.frozen .tab-main { color: var(--text3); }
 .tab-title { flex: 1 1 0; }
+.tab-title, .tab-icon { pointer-events: none; }
 .tab-close { position: absolute; right: 5px; top: 50%; margin-top: -11px; opacity: 0; pointer-events: none; }
 .tab:hover .tab-close, .tab.selected:not(.h) .tab-close { opacity: 1; pointer-events: auto; }
 .tab-pin { position: absolute; right: 5px; top: 50%; margin-top: -11px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; color: var(--text2); pointer-events: none; transition: opacity var(--ease-hover); }
@@ -115,6 +117,7 @@
 .tab-icon.dim .tab-icon-body { opacity: 0.55; }
 .tab-status { display: inline-flex; color: var(--text2); }
 .tab-status.live { color: var(--live); }
+.tab-status.frozen { color: var(--text3); }
 [data-drag-source] { opacity: 0.35; }
 .tab[data-drop-over]::before, .tile[data-drop-over]::before {
   content: ""; position: absolute; z-index: 2; border-radius: 1px; background: var(--focus);
@@ -199,7 +202,7 @@
 .error-column { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; padding: 40px; }
 .error-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--track); color: var(--text2); display: flex; align-items: center; justify-content: center; }
 .error-title { font-size: 24px; letter-spacing: -0.4px; margin-top: 8px; font-family: var(--font-display); }
-.error-host { font-size: 13px; font-weight: 500; color: var(--text2); }
+.error-host { overflow-wrap: anywhere; font-size: 13px; font-weight: 500; color: var(--text2); }
 .error-text { font-size: 13px; color: var(--text2); line-height: 1.45; }
 
 /* Command bar */

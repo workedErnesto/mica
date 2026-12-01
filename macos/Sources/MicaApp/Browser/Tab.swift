@@ -4,6 +4,8 @@ import WebKit
 import AVFoundation
 import Combine
 import MicaCore
+import CryptoKit
+import Security
 
 @MainActor
 final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKWebExtensionTab {
@@ -32,6 +34,20 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     /// The start page of this tab already played its entrance; going back to the tab shows it at rest.
     var introduced = false
     var navigationFailure: NSError?
+    struct CertificateWarning {
+        let address: URL
+        let origin: String
+        let fingerprint: String
+    }
+    private(set) var certificateWarning: CertificateWarning?
+    private var certificateRetry: CertificateWarning?
+    private var provisionalAddress: URL?
+    private var provisionalNavigation: WKNavigation?
+    private var challengedCertificate: CertificateWarning?
+    private(set) var certificateExceptionInUse = false
+    var certificateFailure: Bool {
+        navigationFailure?.domain == NSURLErrorDomain && (-1206 ... -1200).contains(navigationFailure?.code ?? 0)
+    }
     private var observations: [NSKeyValueObservation] = []
     private var passwordBridge: PasswordBridge?
     private(set) var notifications: NotificationBridge?
@@ -41,11 +57,12 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     private var pendingFile: URL?
     var saved: SavedTab {
         let access = url.flatMap { $0.isFileURL ? LocalFiles.shared.granted($0)?.bookmark ?? fileAccess : nil }
-        return SavedTab(id: id, url: url, title: title, pinned: pinned, access: access)
+        return SavedTab(id: id, url: url, title: title, pinned: pinned, access: access, frozen: phase == .frozen ? true : nil)
     }
     init(saved: SavedTab, owner: BrowserModel, restored: Bool) {
         id = saved.id; url = saved.url; title = saved.title; pinned = saved.pinned; fileAccess = saved.access
-        phase = restored && saved.url != nil ? .restored : .fresh
+        if saved.url != nil && saved.frozen == true { phase = .frozen }
+        else { phase = restored && saved.url != nil ? .restored : .fresh }
         self.owner = owner; super.init()
     }
     func makeWebView(configuration: WKWebViewConfiguration? = nil) {
@@ -82,12 +99,15 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             })
         }
         observe(\.title) { tab, view in tab.title = view.title ?? tab.title }
-        observe(\.url) { tab, view in if let url = view.url { tab.url = url }; tab.owner?.store.scheduleSession() }
+        observe(\.url) { tab, view in
+            if tab.certificateWarning == nil, let url = view.url { tab.url = url }
+            tab.owner?.store.scheduleSession()
+        }
         observe(\.isLoading) { tab, view in tab.loading = view.isLoading }
         observe(\.estimatedProgress) { tab, view in tab.progress = view.estimatedProgress }
         observe(\.canGoBack) { tab, view in tab.canBack = view.canGoBack }
         observe(\.canGoForward) { tab, view in tab.canForward = view.canGoForward }
-        observe(\.hasOnlySecureContent) { tab, view in tab.secure = view.hasOnlySecureContent && view.url?.scheme == "https" && view.serverTrust != nil }
+        observe(\.hasOnlySecureContent) { tab, view in tab.updateSecurity(view) }
         observe(\.cameraCaptureState) { tab, view in tab.capturing = view.cameraCaptureState != .none || view.microphoneCaptureState != .none }
         observe(\.microphoneCaptureState) { tab, view in tab.capturing = view.cameraCaptureState != .none || view.microphoneCaptureState != .none }
     }
@@ -116,11 +136,21 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
     func ensureLoaded() {
-        guard phase != .live && phase != .terminated, let url else { return }
+        guard phase == .fresh || phase == .restored, let url else { return }
         load(url)
     }
+    func freeze() {
+        dispose()
+        loading = false; progress = 0; canBack = false; canForward = false; secure = false; capturing = false
+        error = nil; navigationFailure = nil
+        phase = .frozen
+        if let owner, !owner.privateMode { owner.store.extensions.controller.didChangeTabProperties(.loading, for: self) }
+    }
     private var filterNavigation: Task<Void, Never>?
-    func load(_ url: URL) {
+    func load(_ url: URL, certificateException: CertificateWarning? = nil) {
+        guard AddressParser.openableFile(url) || AddressParser.navigable(url) || owner?.store.extensions.controller.extensionContext(for: url) != nil else { return }
+        certificateRetry = certificateException
+        if phase == .frozen { phase = .restored; owner?.store.scheduleSession() }
         filterNavigation?.cancel()
         if let owner, owner.store.preferences.blocking, !owner.store.ublock.prepared {
             self.url = url
@@ -129,13 +159,12 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
                     do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 }
                 guard !Task.isCancelled, let self, self.url == url else { return }
-                self.load(url)
+                self.load(url, certificateException: certificateException)
             }
             return
         }
         if url.isFileURL { openFile(url); return }
-        guard AddressParser.navigable(url) || owner?.store.extensions.controller.extensionContext(for: url) != nil else { return }
-        makeWebView(); error = nil; navigationFailure = nil; secure = false; phase = .live
+        makeWebView(); clearFailure(); secure = false; phase = .live
         self.url = url
         webView?.load(URLRequest(url: url))
         owner?.objectWillChange.send()
@@ -145,7 +174,7 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     /// restored tab whose file was moved or deleted, the tab says so and how to reopen it.
     private func openFile(_ url: URL) {
         guard AddressParser.openableFile(url) else { return }
-        navigationFailure = nil; secure = false; phase = .live
+        clearFailure(); secure = false; phase = .live
         self.url = url
         if let grant = LocalFiles.shared.grant(for: url, bookmark: fileAccess) {
             makeWebView(); error = nil
@@ -156,8 +185,9 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             // files mica reads without a user grant, in temporary or system folders. The tab would spin forever, so
             // a load that never reached the navigation policy is reported instead.
             let started = grant.url
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                guard let self, let pending = self.pendingFile, LocalFiles.key(pending) == LocalFiles.key(started) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak webView] in
+                guard let self, let webView, self.webView === webView,
+                      let pending = self.pendingFile, LocalFiles.key(pending) == LocalFiles.key(started) else { return }
                 self.pendingFile = nil; self.webView?.stopLoading(); self.loading = false
                 self.error = self.owner?.text("mica не может показать файл из этой папки: macOS не даёт передать его странице. переместите файл, например, в «документы» и откройте снова.", "mica не может показать файл из этой папки: macOS не даёт передать его странице. Переместите файл, например, в «Документы» и откройте снова.")
             }
@@ -177,40 +207,69 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         guard let current = webView.url, current.isFileURL else { return false }
         return LocalFiles.key(current) == LocalFiles.key(url)
     }
+    private func clearFailure() {
+        certificateWarning = nil
+        navigationFailure = nil
+        error = nil
+    }
     func reload() {
+        if navigationFailure != nil, let url { load(url); return }
         if phase == .terminated || webView == nil || webView?.backForwardList.currentItem == nil { if let url { load(url) } }
         else { error = nil; webView?.reload() }
     }
     /// ⌘⇧R: the page and its resources again from the network, skipping the cache.
     func reloadFromOrigin() {
-        guard let webView, phase != .terminated, webView.backForwardList.currentItem != nil else { reload(); return }
+        guard let webView, navigationFailure == nil, phase != .terminated, webView.backForwardList.currentItem != nil else { reload(); return }
         error = nil; webView.reloadFromOrigin()
     }
     func dispose() {
         filterNavigation?.cancel(); filterNavigation = nil
+        pendingFile = nil
+        provisionalNavigation = nil; provisionalAddress = nil
+        certificateRetry = nil; certificateWarning = nil; challengedCertificate = nil; certificateExceptionInUse = false
         observations.removeAll()
         faviconRefresh?.cancel(); faviconRefresh = nil
         if let faviconBridge, let controller = webView?.configuration.userContentController { faviconBridge.detach(from: controller); self.faviconBridge = nil }
         if let notifications, let controller = webView?.configuration.userContentController { notifications.detach(from: controller); self.notifications = nil }
-        if passwordBridge != nil { webView?.configuration.userContentController.removeScriptMessageHandler(forName: "micaPasswords", contentWorld: .world(name: "mica.passwords")); passwordBridge = nil }
+        if let passwordBridge {
+            passwordBridge.leave()
+            webView?.configuration.userContentController.removeScriptMessageHandler(forName: "micaPasswords", contentWorld: .world(name: "mica.passwords"))
+            self.passwordBridge = nil
+        }
         webView?.stopLoading(); webView?.setCameraCaptureState(.none, completionHandler: nil); webView?.setMicrophoneCaptureState(.none, completionHandler: nil)
         if let webView { Inspector.close(webView) }
         webView?.navigationDelegate = nil; webView?.uiDelegate = nil; webView?.removeFromSuperview(); webView = nil
         box?.removeFromSuperview(); box = nil
     }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        secure = false; error = nil; navigationFailure = nil
+        provisionalNavigation = navigation
+        provisionalAddress = url ?? webView.url
+        challengedCertificate = nil; certificateExceptionInUse = false
+        secure = false; clearFailure()
         if owner?.privateMode == false { owner?.store.extensions.controller.didChangeTabProperties([.loading, .URL], for: self) }
     }
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard provisionalNavigation === navigation else { return }
+        provisionalAddress = webView.url
+        challengedCertificate = nil; certificateExceptionInUse = false
+    }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        provisionalAddress = nil; challengedCertificate = nil; certificateRetry = nil
+        if let origin = Origin.string(webView.url), let used = owner?.store.usedCertificateExceptions[origin],
+           let trust = webView.serverTrust, Self.fingerprint(trust) == used {
+            certificateExceptionInUse = true
+        }
         passwordBridge?.leave()
         if favicon != nil, Favicons.key(webView.url) != faviconKey { favicon = nil; faviconKey = nil }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        secure = webView.url?.scheme == "https" && webView.hasOnlySecureContent && webView.serverTrust != nil
+        updateSecurity(webView)
         owner?.store.record(self); owner?.store.scheduleSession()
         refreshFavicon()
         if owner?.privateMode == false { owner?.store.extensions.controller.didChangeTabProperties([.title, .URL, .loading], for: self) }
+    }
+    private func updateSecurity(_ webView: WKWebView) {
+        secure = !certificateExceptionInUse && webView.url?.scheme == "https" && webView.hasOnlySecureContent && webView.serverTrust != nil
     }
     func refreshFavicon() {
         guard let webView, let page = webView.url, let favicons = owner?.favicons else { return }
@@ -222,13 +281,65 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             self.favicon = icon; self.faviconKey = Favicons.key(page)
         }
     }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard provisionalNavigation === navigation else { return }
+        failed(error)
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func failed(_ error: Error) {
         let ns = error as NSError
+        let challenged = challengedCertificate
+        provisionalAddress = nil; challengedCertificate = nil; certificateRetry = nil
         guard ns.code != NSURLErrorCancelled && ns.code != 102 else { return }
-        if let failedURL = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL, AddressParser.navigable(failedURL) { url = failedURL }
-        self.error = error.localizedDescription; navigationFailure = ns; secure = false; loading = false
+        let failedURL = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        if let failedURL, AddressParser.navigable(failedURL) { url = failedURL }
+        navigationFailure = ns
+        certificateWarning = nil
+        if let failedURL, let origin = Origin.string(failedURL), Origin.secure(origin),
+           ns.domain == NSURLErrorDomain, (-1204 ... -1201).contains(ns.code),
+           let challenged, challenged.origin == origin {
+            certificateWarning = CertificateWarning(address: failedURL, origin: origin, fingerprint: challenged.fingerprint)
+        }
+        self.error = error.localizedDescription; secure = false; loading = false
+    }
+    func confirmCertificateException() {
+        guard let owner, owner.selected === self, let failure = navigationFailure, let warning = certificateWarning,
+              owner.alerts.isEmpty else { return }
+        let title = owner.text("открыть сайт с ошибкой сертификата?", "Открыть сайт с ошибкой сертификата?")
+        let risk = owner.text("подлинность сайта не подтверждена. пароли и другие данные могут быть перехвачены.", "Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены.")
+        let buttons = [owner.text("отменить", "Отменить"),
+                       owner.text("разрешить всегда для этого сайта", "Разрешить всегда для этого сайта"),
+                       owner.text("разрешить один раз", "Разрешить один раз")]
+        owner.alerts.append(AlertRequest(title: title, detail: warning.origin + "\n\n" + risk, buttons: buttons,
+                                         defaultToCancel: true) { [weak self] index, _ in
+            guard index == 1 || index == 2, let self, let owner = self.owner, owner.selected === self,
+                  self.navigationFailure === failure, self.url == warning.address else { return }
+            if index == 1 {
+                if owner.privateMode { owner.privateCertificateExceptions[warning.origin] = warning.fingerprint }
+                else { owner.store.certificateExceptions[warning.origin] = warning.fingerprint }
+            }
+            self.load(warning.address, certificateException: warning)
+        })
+    }
+    private func savedCertificate(for origin: String) -> String? {
+        guard let owner else { return nil }
+        return owner.privateMode ? owner.privateCertificateExceptions[origin] : owner.store.certificateExceptions[origin]
+    }
+    private func blockCachedCertificate(at address: URL) -> Bool {
+        guard let origin = Origin.string(address), let fingerprint = owner?.store.usedCertificateExceptions[origin],
+              savedCertificate(for: origin) != fingerprint,
+              !(certificateRetry?.address == address && certificateRetry?.fingerprint == fingerprint) else { return false }
+        let message = owner?.text("подлинность сайта не подтверждена. пароли и другие данные могут быть перехвачены.", "Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены.") ?? ""
+        url = address
+        navigationFailure = NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)
+        certificateWarning = CertificateWarning(address: address, origin: origin, fingerprint: fingerprint)
+        secure = false; error = message; loading = false
+        owner?.store.scheduleSession()
+        return true
+    }
+    private static func fingerprint(_ trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let certificate = chain.first else { return nil }
+        return Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data)).base64EncodedString()
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         phase = .terminated; loading = false
@@ -247,7 +358,11 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             if navigationAction.modifierFlags.contains(.command), navigationAction.navigationType == .linkActivated {
                 owner?.open(url, background: !navigationAction.modifierFlags.contains(.shift)); decisionHandler(.cancel); return
             }
-            if navigationAction.targetFrame?.isMainFrame == true { self.url = url }
+            if navigationAction.targetFrame?.isMainFrame == true {
+                if let certificateRetry, certificateRetry.address != url { self.certificateRetry = nil }
+                if blockCachedCertificate(at: url) { decisionHandler(.cancel); return }
+                self.url = url
+            }
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
@@ -270,7 +385,28 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { owner?.downloads.add(download, tab: self) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { owner?.downloads.add(download, tab: self) }
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod != NSURLAuthenticationMethodServerTrust else { completionHandler(.performDefaultHandling, nil); return }
+        let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            var endpoint = URLComponents()
+            endpoint.scheme = "https"; endpoint.host = space.host
+            if space.port > 0 { endpoint.port = space.port }
+            if let owner, webView === self.webView, let address = provisionalAddress,
+               let origin = Origin.string(address), origin == Origin.string(endpoint.url),
+               let trust = space.serverTrust, let fingerprint = Self.fingerprint(trust) {
+                challengedCertificate = CertificateWarning(address: address, origin: origin, fingerprint: fingerprint)
+                if (certificateRetry?.address == address && certificateRetry?.fingerprint == fingerprint) || savedCertificate(for: origin) == fingerprint {
+                    var failure: CFError?
+                    if !SecTrustEvaluateWithError(trust, &failure), failure.map(CFErrorGetCode) != Int(errSecCertificateRevoked) {
+                        owner.store.usedCertificateExceptions[origin] = fingerprint
+                        certificateExceptionInUse = true
+                        completionHandler(.useCredential, URLCredential(trust: trust))
+                        return
+                    }
+                }
+            }
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
         guard challenge.previousFailureCount < 2 else { completionHandler(.cancelAuthenticationChallenge, nil); return }
         let alert = NSAlert(); alert.messageText = owner?.text("вход на сайт", "Вход на сайт") ?? "mica"; alert.informativeText = challenge.protectionSpace.host
         let fields = NSStackView(frame: NSRect(x: 0, y: 0, width: 280, height: 60)); fields.orientation = .vertical; fields.spacing = 8

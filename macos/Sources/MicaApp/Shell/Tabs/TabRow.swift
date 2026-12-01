@@ -14,7 +14,8 @@ struct TabIcon: View {
     var tint: Color = Palette.text2
     var body: some View {
         ZStack {
-            if tab.capturing { Image(systemName: "mic.fill").font(.system(size: size * 0.7)).foregroundStyle(Palette.live) }
+            if tab.phase == .frozen { Glyph(name: "snowflake", size: size * 0.7).foregroundStyle(Palette.text3).accessibilityHidden(true) }
+            else if tab.capturing { Image(systemName: "mic.fill").font(.system(size: size * 0.7)).foregroundStyle(Palette.live) }
             else if tab.phase == .terminated { Image(systemName: "exclamationmark.triangle").font(.system(size: size * 0.7)).foregroundStyle(Palette.text2) }
             else if tab.loading { ProgressRing(progress: tab.progress, size: size) }
             else if let favicons = tab.owner?.favicons { SiteIcon(url: tab.url, icon: tab.favicon, favicons: favicons, size: size, plain: plain, tint: tint).opacity(tab.phase == .restored ? 0.55 : 1) }
@@ -22,6 +23,7 @@ struct TabIcon: View {
         }
         .frame(width: size, height: size)
         .animation(Motion.hover, value: tab.loading)
+        .animation(Motion.hover, value: tab.phase == .frozen)
     }
 }
 
@@ -37,7 +39,7 @@ struct TabRow: View {
                 TabIcon(tab: tab)
                 Text(tab.title.isEmpty ? (tab.url?.host ?? browser.text("новая вкладка", "Новая вкладка")) : tab.title)
                     .font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                    .foregroundStyle(selected ? Palette.ink : tab.phase == .restored ? Palette.text3 : Palette.text2)
+                    .foregroundStyle(tab.phase == .frozen ? Palette.text3 : selected ? Palette.ink : tab.phase == .restored ? Palette.text3 : Palette.text2)
                     .lineLimit(1)
                 Spacer(minLength: 22)
             }
@@ -66,9 +68,10 @@ struct TabRow: View {
         .onHover { hover = $0 }
         .animation(Motion.hover, value: hover)
         .animation(Motion.hover, value: selected)
+        .animation(Motion.hover, value: tab.phase == .frozen)
         .accessibilityElement(children: .contain)
         .accessibilityLabel((tab.pinned ? browser.text("закреплена: ", "Закреплена: ") : "") + (tab.title.isEmpty ? browser.text("новая вкладка", "Новая вкладка") : tab.title))
-        .accessibilityValue(selected ? browser.text("выбрана", "Выбрана") : tab.phase == .restored ? browser.text("ещё не загружена", "Ещё не загружена") : "")
+        .accessibilityValue(tab.phase == .frozen ? browser.text("вкладка зафрижена", "Вкладка зафрижена") : selected ? browser.text("выбрана", "Выбрана") : tab.phase == .restored ? browser.text("ещё не загружена", "Ещё не загружена") : "")
         .modifier(TabInteractions(tab: tab, browser: browser))
     }
 }
@@ -91,6 +94,8 @@ struct PinnedTile: View {
         .animation(Motion.hover, value: hover)
         .help(tab.title)
         .accessibilityLabel(browser.text("закреплена: ", "Закреплена: ") + tab.title)
+        .accessibilityValue(tab.phase == .frozen ? browser.text("вкладка зафрижена", "Вкладка зафрижена") : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .modifier(TileCloseBadge(tab: tab, browser: browser, hover: $hover))
         .modifier(TabInteractions(tab: tab, browser: browser))
     }
@@ -99,6 +104,9 @@ struct PinnedTile: View {
 struct TabInteractions: ViewModifier {
     @ObservedObject var tab: Tab
     @ObservedObject var browser: BrowserModel
+    private var freezeLabel: String {
+        tab.phase == .frozen ? browser.text("разфризить", "Разфризить") : browser.text("зафризить", "Зафризить")
+    }
     func body(content: Content) -> some View {
         content
             .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
@@ -109,9 +117,13 @@ struct TabInteractions: ViewModifier {
                     Task { @MainActor in withMotion(Motion.quick) { browser.move(id, before: tab.id) } }
                 }; return true
             }
+            .accessibilityActions {
+                if tab.url != nil { Button(freezeLabel) { browser.toggleFreeze(tab) } }
+            }
             .micaContextMenu {
                 MenuEntry.item(browser.text("дублировать", "Дублировать"), symbol: "plus.square.on.square") { _ = browser.add(saved: SavedTab(url: tab.url, title: tab.title)) }
                 MenuEntry.item(tab.pinned ? browser.text("открепить", "Открепить") : browser.text("закрепить", "Закрепить"), symbol: tab.pinned ? "pin.slash" : "pin") { withMotion(Motion.quick) { browser.pin(tab) } }
+                MenuEntry.item(freezeLabel, symbol: "snowflake", enabled: tab.url != nil) { browser.toggleFreeze(tab) }
                 MenuEntry.item(browser.text("перезагрузить", "Перезагрузить"), symbol: "arrow.clockwise", enabled: tab.url != nil) { tab.reload() }
                 MenuEntry.item(browser.text("копировать адрес", "Копировать адрес"), symbol: "link", enabled: tab.url != nil) { if let url = tab.url { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string) } }
                 MenuEntry.item(browser.text("открыть в новом окне", "Открыть в новом окне"), symbol: "macwindow") { let window = browser.store.newWindow(privateMode: browser.privateMode); if let url = tab.url { window.selected?.load(url) } }

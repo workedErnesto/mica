@@ -31,6 +31,7 @@ struct RailTile: View {
         .animation(Motion.hover, value: selected)
         .help(tab.title.isEmpty ? (tab.url?.host ?? browser.text("новая вкладка", "Новая вкладка")) : tab.title)
         .accessibilityLabel((tab.pinned ? browser.text("закреплена: ", "Закреплена: ") : "") + (tab.title.isEmpty ? browser.text("новая вкладка", "Новая вкладка") : tab.title))
+        .accessibilityValue(tab.phase == .frozen ? browser.text("вкладка зафрижена", "Вкладка зафрижена") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         // After the tile's own label and tooltip, so the badge keeps "закрыть: …" instead of inheriting them.
         .modifier(TileCloseBadge(tab: tab, browser: browser, hover: $hover))

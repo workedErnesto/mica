@@ -119,7 +119,7 @@ public sealed partial class PasswordBridge(Tab tab)
 
     public async void Received(CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (tab.Owner is not { PrivateMode: false } owner || owner.SelectedId != tab.Id || tab.Core is not { } core) return;
+        if (tab.CertificateExceptionInUse || tab.Owner is not { PrivateMode: false } owner || owner.SelectedId != tab.Id || tab.Core is not { } core) return;
         var origin = Origin.Of(e.Source);
         if (origin is null || !Origin.Secure(origin) || origin != Origin.Of(core.Source)) return;
         string json;

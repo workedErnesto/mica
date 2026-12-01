@@ -5,6 +5,7 @@
 // which is how large a symbol of that point size is.
 
 import { h } from './dom.js';
+import { glyphPaths } from '../gen/tokens.g.js';
 
 const p = d => `<path d="${d}"/>`;
 const f = d => `<path d="${d}" fill="currentColor" stroke="none"/>`;
@@ -42,6 +43,7 @@ const glass = c(8.75, 8.75, 5) + p('M12.5 12.5l4 4');
 const stackedRect = r(6.5, 7, 10.5, 8.5, 2) + p('M13.5 7V5.5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2V10a2 2 0 0 0 2 2h1.5');
 
 const glyphs = {
+  ...Object.fromEntries(Object.entries(glyphPaths).map(([name, path]) => [name, p(path)])),
   'airplane': p('M10 2.5c.8 0 1.25.9 1.25 2v3.25l5.5 3.5v1.5l-5.5-1.75v3.25l1.75 1.5v1.25L10 16.25 7 17v-1.25l1.75-1.5V11L3.25 12.75v-1.5l5.5-3.5V4.5c0-1.1.45-2 1.25-2z'),
   'archivebox': r(2.75, 4, 14.5, 4, 1.25) + p('M4 8v6.75A1.25 1.25 0 0 0 5.25 16h9.5A1.25 1.25 0 0 0 16 14.75V8M8 11h4'),
   'arrow.clockwise': p('M16.1 10.4a6.1 6.1 0 1 1-6.1-6.1c1.7 0 3.35.68 4.58 1.86L16.1 7.7M16.1 4.3v3.4h-3.4'),

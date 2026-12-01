@@ -14,6 +14,7 @@ public sealed partial class BrowserModel : Observable
     public Guid? SelectedId { get; private set; }
     public BrowserWindow? Window { get; set; }
     public List<SavedTab> Closed { get; } = [];
+    internal Dictionary<string, string> PrivateCertificateExceptions { get; } = [];
     public List<SitePermission> TransientPermissions { get; } = [];
     public Downloads.DownloadManager Downloads { get; }
     /// <summary>Incognito windows keep their own in-memory icons, so nothing they visit reaches normal windows or the disk.</summary>
@@ -128,7 +129,7 @@ public sealed partial class BrowserModel : Observable
             RememberPinned();
             var selectedPinned = Selected?.Pinned == true;
             foreach (var tab in Tabs.Where(t => t.Pinned).ToList()) Close(tab, remember: false);
-            foreach (var pin in Store.Profile(target).Pinned) Add(new SavedTab { Url = pin.Url, Title = pin.Title, Pinned = true }, activate: false, restored: true);
+            foreach (var pin in Store.Profile(target).Pinned) Add(new SavedTab { Url = pin.Url, Title = pin.Title, Pinned = true, Frozen = pin.Frozen }, activate: false, restored: true);
             if (!Tabs.Any(t => !t.Pinned)) Add();
             else if (selectedPinned || Selected is null) Select(Tabs.First(t => !t.Pinned));
         }
@@ -146,7 +147,7 @@ public sealed partial class BrowserModel : Observable
         if (PrivateMode) return;
         var pinned = Tabs.Where(t => t.Pinned).Select(t => t.Saved).Where(t => t.Url is { } u && (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("http://", StringComparison.OrdinalIgnoreCase))).ToList();
         var current = Profile.Pinned;
-        if (current.Select(t => t.Url + "\n" + t.Title).SequenceEqual(pinned.Select(t => t.Url + "\n" + t.Title))) return;
+        if (current.Select(t => (t.Url, t.Title, t.Frozen)).SequenceEqual(pinned.Select(t => (t.Url, t.Title, t.Frozen)))) return;
         Store.ChangeProfile(ProfileId, p => p.Pinned = pinned.Select(t => t.Copy()).ToList());
     }
 
@@ -182,10 +183,29 @@ public sealed partial class BrowserModel : Observable
     public void Select(Tab tab)
     {
         SelectedId = tab.Id;
-        tab.EnsureLoaded();
+        if (tab.Phase == TabPhase.Frozen) tab.Reload(); else tab.EnsureLoaded();
         Window?.UpdateTitle();
         Store.ScheduleSession();
         Notify();
+    }
+
+    public void ToggleFreeze(Tab tab)
+    {
+        var index = Tabs.IndexOf(tab);
+        if (index < 0 || tab.Url is null) return;
+        if (tab.Phase == TabPhase.Frozen) { Select(tab); return; }
+        var wasSelected = Selected == tab;
+        if (wasSelected) ShowFind = false;
+        tab.Freeze();
+        if (wasSelected)
+        {
+            if (index + 1 < Tabs.Count) Select(Tabs[index + 1]); else Add();
+        }
+        else
+        {
+            Store.ScheduleSession();
+            Notify();
+        }
     }
 
     public void Cycle(int offset)

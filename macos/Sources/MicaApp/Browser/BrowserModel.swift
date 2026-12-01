@@ -10,6 +10,7 @@ final class BrowserModel: NSObject, ObservableObject, WKWebExtensionWindow {
     unowned let store: Store
     let privateMode: Bool
     let dataStore: WKWebsiteDataStore
+    var privateCertificateExceptions: [String: String] = [:]
     /// Incognito windows keep their own in-memory icons, so nothing they visit reaches normal windows or the disk.
     let favicons: Favicons
     @Published var tabs: [Tab] = []
@@ -107,7 +108,7 @@ final class BrowserModel: NSObject, ObservableObject, WKWebExtensionWindow {
             rememberPinned()
             let selectedPinned = selected?.pinned == true
             for tab in tabs where tab.pinned { close(tab, remember: false) }
-            for pin in store.profile(target).pinned { _ = add(saved: SavedTab(url: pin.url, title: pin.title, pinned: true), activate: false, restored: true) }
+            for pin in store.profile(target).pinned { _ = add(saved: SavedTab(url: pin.url, title: pin.title, pinned: true, frozen: pin.frozen), activate: false, restored: true) }
             if !tabs.contains(where: { !$0.pinned }) { _ = add() }
             else if selectedPinned || selected == nil, let first = tabs.first(where: { !$0.pinned }) ?? tabs.first { select(first) }
         }
@@ -121,7 +122,8 @@ final class BrowserModel: NSObject, ObservableObject, WKWebExtensionWindow {
         guard !privateMode else { return }
         let pinned = tabs.filter(\.pinned).map(\.saved).filter { $0.url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } == true }
         store.updateProfile(profileID) { profile in
-            if profile.pinned.map(\.url) != pinned.map(\.url) || profile.pinned.map(\.title) != pinned.map(\.title) { profile.pinned = pinned }
+            if profile.pinned.map(\.url) != pinned.map(\.url) || profile.pinned.map(\.title) != pinned.map(\.title) ||
+                profile.pinned.map(\.frozen) != pinned.map(\.frozen) { profile.pinned = pinned }
         }
     }
     /// Text of this window in its profile's language and case.
@@ -146,10 +148,22 @@ final class BrowserModel: NSObject, ObservableObject, WKWebExtensionWindow {
     func select(_ tab: Tab) {
         let previous = selected
         selectedID = tab.id
-        tab.ensureLoaded()
+        if tab.phase == .frozen { tab.reload() } else { tab.ensureLoaded() }
         if !privateMode { store.extensions.controller.didActivateTab(tab, previousActiveTab: previous) }
         controller?.window?.title = windowTitle
         store.scheduleSession()
+    }
+    func toggleFreeze(_ tab: Tab) {
+        guard tab.url != nil, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        if tab.phase == .frozen { select(tab); return }
+        let wasSelected = selectedID == tab.id
+        if wasSelected { showFind = false }
+        tab.freeze()
+        if wasSelected {
+            if index + 1 < tabs.count { select(tabs[index + 1]) } else { _ = add() }
+        } else {
+            store.scheduleSession()
+        }
     }
     /// The window menu and Mission Control tell windows of different profiles apart by name.
     var windowTitle: String {

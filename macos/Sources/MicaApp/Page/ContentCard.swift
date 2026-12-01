@@ -34,9 +34,9 @@ struct PageSurface: View {
     @ObservedObject var store: Store
     var body: some View {
         ZStack {
-            if let box = tab.box { WebSurface(box: box, covered: browser.modal || browser.commandBar || browser.customizingToolbar).id(tab.id) }
-            else if tab.url == nil { StartScreen(browser: browser, store: store).id(tab.id).transition(.opacity) }
             if let error = tab.error { ErrorPage(tab: tab, browser: browser, error: error).transition(.opacity) }
+            else if let box = tab.box { WebSurface(box: box, covered: browser.modal || browser.commandBar || browser.customizingToolbar).id(tab.id) }
+            else if tab.url == nil { StartScreen(browser: browser, store: store).id(tab.id).transition(.opacity) }
         }
         .animation(Motion.hover, value: tab.error)
     }

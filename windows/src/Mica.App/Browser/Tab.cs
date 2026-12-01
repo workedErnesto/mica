@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
@@ -30,6 +31,12 @@ public sealed partial class Tab : Observable
     public bool Secure { get; private set; }
     public string? Error { get; set; }
     public CoreWebView2WebErrorStatus? Failure { get; private set; }
+    sealed record CertificateWarning(string Address, string Origin, string Fingerprint);
+    CertificateWarning? certificateWarning, certificateRetry;
+    ulong? navigationId;
+    string? provisionalAddress;
+    internal bool CertificateExceptionInUse { get; private set; }
+    public string? CertificateExceptionOrigin => CertificateFailure ? certificateWarning?.Origin : null;
     public double Zoom { get; private set; } = 1;
     public WebView2? WebView { get; private set; }
     /// <summary>The start page of this tab already played its entrance; going back to the tab shows it at rest.</summary>
@@ -64,12 +71,13 @@ public sealed partial class Tab : Observable
     /// <summary>The password offer beside a field of this tab's page; the shell sends the choices here.</summary>
     public Passwords.PasswordBridge PasswordOffers => passwords;
 
-    public SavedTab Saved => new() { Id = Id, Url = Url, Title = Title, Pinned = Pinned };
+    public SavedTab Saved => new() { Id = Id, Url = Url, Title = Title, Pinned = Pinned, Frozen = Phase == TabPhase.Frozen };
 
     public Tab(SavedTab saved, BrowserModel owner, bool restored)
     {
         Id = saved.Id; Url = saved.Url; Title = saved.Title; Pinned = saved.Pinned; Owner = owner;
-        Phase = restored && saved.Url is not null ? TabPhase.Restored : TabPhase.Fresh;
+        Phase = saved.Frozen && saved.Url is not null ? TabPhase.Frozen :
+            restored && saved.Url is not null ? TabPhase.Restored : TabPhase.Fresh;
         passwords = new Passwords.PasswordBridge(this);
     }
 
@@ -81,24 +89,24 @@ public sealed partial class Tab : Observable
     {
         if (initializing is not null || Owner is null) return initializing ?? Task.CompletedTask;
         var owner = Owner;
-        WebView = new WebView2 { Visibility = Visibility.Collapsed, DefaultBackgroundColor = Microsoft.UI.Colors.White };
+        var view = new WebView2 { Visibility = Visibility.Collapsed, DefaultBackgroundColor = Microsoft.UI.Colors.White };
+        WebView = view;
         owner.DidCreateWebView(this);
-        initializing = Initialize(owner);
+        initializing = Initialize(owner, view);
         return initializing;
     }
 
-    async Task Initialize(BrowserModel owner)
+    async Task Initialize(BrowserModel owner, WebView2 view)
     {
         var store = owner.Store;
         var environment = store.Engine.Environment;
         var options = store.Engine.Options(owner);
-        if (environment is null || options is null || WebView is null) { Fail(store.Engine.Failure ?? "WebView2"); return; }
-        try { await WebView.EnsureCoreWebView2Async(environment, options); }
-        catch (Exception e) { Fail(e.Message); return; }
-        if (WebView is null) return;
+        if (environment is null || options is null) { Fail(store.Engine.Failure ?? "WebView2"); return; }
         try
         {
-        var core = WebView.CoreWebView2;
+        await view.EnsureCoreWebView2Async(environment, options);
+        if (WebView != view) return;
+        var core = view.CoreWebView2;
         Core = core;
         if (!owner.PrivateMode && store.Engine.NormalProfile is null) { store.Engine.NormalProfile = core.Profile; _ = store.Extensions.SyncAsync(core.Profile); }
         var settings = core.Settings;
@@ -124,7 +132,12 @@ public sealed partial class Tab : Observable
         core.ContentLoading += (_, _) => { passwords.Leave(); Progress = 0.45; Notify(); };
         core.DOMContentLoaded += (_, _) => { Progress = 0.75; Notify(); };
         core.NavigationCompleted += OnNavigationCompleted;
-        core.SourceChanged += (_, _) => { fileHistoryNavigation = false; if (Core is { } c && c.Source.Length > 0 && c.Source != "about:blank") Url = c.Source; Notify(); Owner?.Store.ScheduleSession(); };
+        core.SourceChanged += (_, _) =>
+        {
+            fileHistoryNavigation = false;
+            if (certificateWarning is null && Core is { } c && c.Source.Length > 0 && c.Source != "about:blank") Url = c.Source;
+            Notify(); Owner?.Store.ScheduleSession();
+        };
         core.DocumentTitleChanged += (_, _) => { Title = Core?.DocumentTitle ?? Title; Notify(); Owner?.Store.ScheduleSession(); };
         core.HistoryChanged += (_, _) => { CanBack = Core?.CanGoBack ?? false; CanForward = Core?.CanGoForward ?? false; Notify(); };
         core.NewWindowRequested += OnNewWindowRequested;
@@ -134,7 +147,7 @@ public sealed partial class Tab : Observable
         core.DownloadStarting += (_, e) => Owner?.Downloads.Start(this, e);
         core.ScriptDialogOpening += OnScriptDialog;
         core.BasicAuthenticationRequested += OnBasicAuthentication;
-        core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+        core.ServerCertificateErrorDetected += OnCertificateError;
         core.LaunchingExternalUriScheme += OnExternalScheme;
         core.ProcessFailed += OnProcessFailed;
         core.ContainsFullScreenElementChanged += (_, _) => Owner?.Window?.SetFullScreen(Core?.ContainsFullScreenElement == true);
@@ -144,11 +157,18 @@ public sealed partial class Tab : Observable
         core.FaviconChanged += OnFaviconChanged;
         ApplyBlocking();
         await RefreshUBlockAsync();
+        if (WebView != view) return;
         if (!owner.PrivateMode) await passwords.InstallAsync(core);
+        if (WebView != view) return;
         if (pendingUrl is { } url) { pendingUrl = null; core.Navigate(url); }
         Notify();
         }
-        catch (Exception e) { Diagnostics.Log.Error(e); Fail(Program.QA ? e.ToString() : e.Message); }
+        catch (Exception e)
+        {
+            if (WebView != view) return;
+            Diagnostics.Log.Error(e);
+            Fail(Program.QA ? e.ToString() : e.Message);
+        }
     }
 
     void Fail(string message)
@@ -160,26 +180,45 @@ public sealed partial class Tab : Observable
 
     public void EnsureLoaded()
     {
-        if (Phase is TabPhase.Live or TabPhase.Terminated || Url is null) return;
+        if (Phase is not (TabPhase.Fresh or TabPhase.Restored) || Url is null) return;
         if (AddressParser.OpenableFile(Url)) OpenFile(Url); else Load(Url);
     }
 
-    int filterNavigation;
-    public void Load(string url)
+    internal void Freeze()
     {
+        filterNavigation++;
+        pendingUrl = null;
+        pendingFile = null;
+        fileHistoryNavigation = false;
+        passwords.Leave();
+        Notifications.Notifier.Shared.RemoveFor(this);
+        DisposeWebView();
+        Loading = false; Progress = 0; CanBack = false; CanForward = false; Secure = false;
+        Error = null; Failure = null;
+        Phase = TabPhase.Frozen;
+        Notify();
+    }
+
+    int filterNavigation;
+    public void Load(string url) => Load(url, null);
+
+    void Load(string url, CertificateWarning? exception)
+    {
+        if (!AddressParser.Navigable(url)) return;
+        certificateRetry = exception;
+        if (Phase == TabPhase.Frozen) { Phase = TabPhase.Restored; Owner?.Store.ScheduleSession(); Notify(); }
         var navigation = ++filterNavigation;
         if (Owner is { } waitingOwner && waitingOwner.Store.Preferences.Blocking && !waitingOwner.Store.UBlock.Prepared) {
             Url = url;
             _ = WaitForFilters();
             async Task WaitForFilters() {
                 while (Owner is { } owner && !owner.Store.UBlock.Prepared && navigation == filterNavigation) await Task.Delay(50);
-                if (Owner != null && navigation == filterNavigation && Url == url) Load(url);
+                if (Owner != null && navigation == filterNavigation && Url == url) Load(url, exception);
             }
             return;
         }
-        if (!AddressParser.Navigable(url)) return;
         pendingFile = null;
-        Error = null; Failure = null; Secure = false; Phase = TabPhase.Live;
+        Error = null; Failure = null; certificateWarning = null; Secure = false; Phase = TabPhase.Live;
         Url = url;
         if (Core is { } core) core.Navigate(url); else { pendingUrl = url; _ = MakeWebView(); }
         Notify();
@@ -191,7 +230,7 @@ public sealed partial class Tab : Observable
     {
         if (!AddressParser.OpenableFile(url)) return;
         var uri = new Uri(url);
-        Url = url; Phase = TabPhase.Live; Secure = false; Failure = null;
+        Url = url; Phase = TabPhase.Live; Secure = false; Failure = null; certificateWarning = null; certificateRetry = null;
         if (!File.Exists(uri.LocalPath))
         {
             Error = Owner?.Text("файл не найден или mica больше не может его прочитать. откройте его снова из Проводника.", "Файл не найден или mica больше не может его прочитать. Откройте его снова из Проводника.");
@@ -208,6 +247,7 @@ public sealed partial class Tab : Observable
     {
         if (Phase == TabPhase.Terminated || Core is null) { if (Url is { } url) { if (Phase == TabPhase.Terminated) Recreate(); if (AddressParser.OpenableFile(url)) OpenFile(url); else Load(url); } return; }
         if (AddressParser.OpenableFile(Url)) { OpenFile(Url!); return; }
+        if (Failure is not null && Url is { } failedAddress) { Load(failedAddress); return; }
         Error = null; Core.Reload(); Notify();
     }
 
@@ -215,7 +255,7 @@ public sealed partial class Tab : Observable
     /// reload that skips the cache, so it goes through the DevTools protocol method Page.reload.</summary>
     public void ReloadFromOrigin()
     {
-        if (Phase == TabPhase.Terminated || Core is null || AddressParser.OpenableFile(Url)) { Reload(); return; }
+        if (Phase == TabPhase.Terminated || Core is null || Failure is not null || AddressParser.OpenableFile(Url)) { Reload(); return; }
         Error = null; _ = Core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}"); Notify();
     }
 
@@ -293,6 +333,29 @@ public sealed partial class Tab : Observable
             return;
         }
         else pendingFile = null;
+        if (navigationId is not null && CertificateExceptionInUse) _ = ClearCertificateCache(sender);
+        if (certificateRetry is { } retry && !SameRequest(retry.Address, e.Uri)) certificateRetry = null;
+        if (Owner is { } owner && Origin.Of(e.Uri) is { } origin &&
+            owner.Store.Engine.UsedCertificateExceptions.TryGetValue(origin, out var fingerprint))
+        {
+            if (!AllowsCertificate(owner, e.Uri, origin, fingerprint))
+            {
+                e.Cancel = true;
+                navigationId = null; provisionalAddress = null; certificateRetry = null;
+                certificateWarning = new CertificateWarning(e.Uri, origin, fingerprint);
+                Url = e.Uri;
+                Failure = CoreWebView2WebErrorStatus.CertificateIsInvalid;
+                Error = ErrorText(Failure.Value, 0);
+                Loading = false; Secure = false;
+                Notify(); owner.Store.ScheduleSession();
+                return;
+            }
+            CertificateExceptionInUse = true;
+        }
+        else CertificateExceptionInUse = false;
+        certificateWarning = null;
+        navigationId = e.NavigationId;
+        provisionalAddress = e.Uri;
         Loading = true; Progress = 0.1; Secure = false; Error = null; Failure = null;
         Url = e.Uri;
         Notify();
@@ -300,18 +363,23 @@ public sealed partial class Tab : Observable
 
     void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (navigationId != e.NavigationId) return;
+        var address = provisionalAddress;
+        navigationId = null; provisionalAddress = null; certificateRetry = null;
+        if (CertificateExceptionInUse) _ = ClearCertificateCache(sender);
         Loading = false; Progress = 1;
         CanBack = sender.CanGoBack; CanForward = sender.CanGoForward;
         if (e.IsSuccess)
         {
-            // Certificate errors are never bypassed, so a finished HTTPS page passed the system's TLS checks.
-            Secure = sender.Source.StartsWith("https://", StringComparison.Ordinal);
+            certificateWarning = null;
+            Secure = !CertificateExceptionInUse && sender.Source.StartsWith("https://", StringComparison.Ordinal);
             Owner?.Store.Record(this);
             if (Zoom != 1) SetZoom(Zoom);
         }
         else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled && e.WebErrorStatus != CoreWebView2WebErrorStatus.ValidAuthenticationCredentialsRequired)
         {
             Failure = e.WebErrorStatus;
+            if (CertificateFailure && address is not null) Url = address;
             Error = ErrorText(e.WebErrorStatus, e.HttpStatusCode);
             Secure = false;
         }
@@ -345,6 +413,66 @@ public sealed partial class Tab : Observable
     public bool CertificateFailure => Failure is CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect or CoreWebView2WebErrorStatus.CertificateExpired
         or CoreWebView2WebErrorStatus.ClientCertificateContainsErrors or CoreWebView2WebErrorStatus.CertificateRevoked or CoreWebView2WebErrorStatus.CertificateIsInvalid;
 
+    static bool SameRequest(string first, string second) =>
+        Uri.TryCreate(first, UriKind.Absolute, out var a) && Uri.TryCreate(second, UriKind.Absolute, out var b) &&
+        Uri.Compare(a, b, UriComponents.HttpRequestUrl, UriFormat.UriEscaped, StringComparison.Ordinal) == 0;
+
+    bool AllowsCertificate(BrowserModel owner, string address, string origin, string fingerprint)
+    {
+        var saved = owner.PrivateMode ? owner.PrivateCertificateExceptions : owner.Store.CertificateExceptions;
+        return saved.GetValueOrDefault(origin) == fingerprint ||
+            certificateRetry is { } retry && retry.Fingerprint == fingerprint && SameRequest(retry.Address, address);
+    }
+
+    void OnCertificateError(CoreWebView2 sender, CoreWebView2ServerCertificateErrorDetectedEventArgs e)
+    {
+        e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+        if (Core != sender || Owner is not { } owner || provisionalAddress is not { } address ||
+            !SameRequest(address, e.RequestUri) || Origin.Of(address) is not { } origin || !Origin.Secure(origin) ||
+            e.ErrorStatus is not (CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect or
+                CoreWebView2WebErrorStatus.CertificateExpired or CoreWebView2WebErrorStatus.CertificateIsInvalid)) return;
+
+        var pem = e.ServerCertificate.ToPemEncoding();
+        if (!PemEncoding.TryFind(pem, out var fields)) return;
+        var fingerprint = Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(pem[fields.Base64Data])));
+        if (AllowsCertificate(owner, address, origin, fingerprint))
+        {
+            owner.Store.Engine.UsedCertificateExceptions[origin] = fingerprint;
+            CertificateExceptionInUse = true;
+            e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+        }
+        else certificateWarning = new CertificateWarning(address, origin, fingerprint);
+    }
+
+    // WebView2 has one acceptance action and caches it in the current engine session. Keep the durable decision
+    // in mica and clear the engine's cache when the navigation ends or the view is disposed.
+    static async Task ClearCertificateCache(CoreWebView2 core)
+    {
+        try { await core.ClearServerCertificateErrorActionsAsync(); }
+        catch (Exception e) { Diagnostics.Log.Error(e); }
+    }
+
+    internal async Task ConfirmCertificateException()
+    {
+        if (Owner is not { } owner || owner.SelectedId != Id || owner.Window is not { } window ||
+            owner.Questions.Count != 0 || !CertificateFailure || certificateWarning is not { } warning) return;
+        var title = owner.Text("открыть сайт с ошибкой сертификата?", "Открыть сайт с ошибкой сертификата?");
+        var risk = owner.Text("подлинность сайта не подтверждена. пароли и другие данные могут быть перехвачены.", "Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены.");
+        var answer = await Dialogs.Ask(window, title, warning.Origin + "\n\n" + risk, [
+            owner.Text("отменить", "Отменить"),
+            owner.Text("разрешить всегда для этого сайта", "Разрешить всегда для этого сайта"),
+            owner.Text("разрешить один раз", "Разрешить один раз"),
+        ], defaultToCancel: true);
+        if (answer is not (1 or 2) || Owner != owner || owner.SelectedId != Id ||
+            !ReferenceEquals(certificateWarning, warning) || Url != warning.Address || Error is null) return;
+        if (answer == 1)
+        {
+            if (owner.PrivateMode) owner.PrivateCertificateExceptions[warning.Origin] = warning.Fingerprint;
+            else owner.Store.AllowCertificate(warning.Origin, warning.Fingerprint);
+        }
+        Load(warning.Address, warning);
+    }
+
     string ErrorText(CoreWebView2WebErrorStatus status, int http)
     {
         var store = Owner!.Store;
@@ -355,7 +483,7 @@ public sealed partial class Tab : Observable
             CoreWebView2WebErrorStatus.Disconnected => store.Text("нет подключения к интернету.", "Нет подключения к интернету."),
             CoreWebView2WebErrorStatus.Timeout => store.Text("сервер слишком долго не отвечает.", "Сервер слишком долго не отвечает."),
             CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect or CoreWebView2WebErrorStatus.CertificateExpired or CoreWebView2WebErrorStatus.ClientCertificateContainsErrors
-                or CoreWebView2WebErrorStatus.CertificateRevoked or CoreWebView2WebErrorStatus.CertificateIsInvalid => store.Text("сертификат сайта не прошёл проверку Windows. соединение остановлено, обход не предусмотрен.", "Сертификат сайта не прошёл проверку Windows. Соединение остановлено, обход не предусмотрен."),
+                or CoreWebView2WebErrorStatus.CertificateRevoked or CoreWebView2WebErrorStatus.CertificateIsInvalid => store.Text("подлинность сайта не подтверждена. пароли и другие данные могут быть перехвачены.", "Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены."),
             CoreWebView2WebErrorStatus.RedirectFailed => store.Text("слишком много перенаправлений.", "Слишком много перенаправлений."),
             CoreWebView2WebErrorStatus.ServerUnreachable => store.Text("сервер недоступен.", "Сервер недоступен."),
             _ => store.Text("страницу не удалось загрузить. код: ", "Страницу не удалось загрузить. Код: ") + status + (http > 0 ? " " + http : ""),
@@ -531,6 +659,8 @@ public sealed partial class Tab : Observable
     void DisposeWebView()
     {
         var view = WebView;
+        if (navigationId is not null && CertificateExceptionInUse && Core is { } core) _ = ClearCertificateCache(core);
+        certificateWarning = null; certificateRetry = null; provisionalAddress = null; navigationId = null; CertificateExceptionInUse = false;
         WebView = null; Core = null; initializing = null; blockingFilterInstalled = false; filterScriptId = null;
         if (view is null) return;
         if (view.Parent is Panel parent) parent.Children.Remove(view);

@@ -13,6 +13,7 @@ struct AlertRequest: Identifiable, Equatable {
     let detail: String
     let buttons: [String]
     var destructive = false
+    var defaultToCancel = false
     /// A page's dialog shows that site's icon.
     var site: URL?
     /// A switch under the buttons ("don't ask for t.me"); its state comes back with the answer.
@@ -132,6 +133,12 @@ struct AlertPrompt: View {
                     .padding(.top, 14)
             }
         }
+        .background {
+            if request.defaultToCancel {
+                Button(action: { browser.answerAlert(0) }) { EmptyView() }
+                    .keyboardShortcut(.cancelAction).accessibilityHidden(true)
+            }
+        }
         .padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 18)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { withMotion(reduced ? nil : Motion.snappySpring) { shown = true } }
@@ -151,13 +158,13 @@ struct AlertPrompt: View {
 
     /// The default first, then the other answers, the cancelling one last.
     private var order: [Int] { Array(request.buttons.indices.reversed()) }
-    private var last: Int { request.buttons.count - 1 }
+    private var defaultIndex: Int { request.defaultToCancel ? 0 : request.buttons.count - 1 }
     private func kind(_ index: Int) -> ButtonKind {
-        if index == last { return request.destructive ? .destructive : .primary }
+        if index == defaultIndex { return request.destructive ? .destructive : .primary }
         return index == 0 ? .ghost : .secondary
     }
     private func shortcut(_ index: Int) -> KeyboardShortcut? {
-        if index == last { return .defaultAction }
+        if index == defaultIndex { return .defaultAction }
         return index == 0 ? .cancelAction : nil
     }
 }

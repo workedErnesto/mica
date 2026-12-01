@@ -17,7 +17,8 @@ onDrop('tab', (id, before) => { if (before && before !== id) send('tab.move', { 
 /// (dimmed until a restored tab loads).
 export function TabIcon(tab, size = 16, plain = false) {
   let body, key;
-  if (tab.capturing) { body = h('span', { class: 'tab-status live' }, icon('mic.fill', size * 0.7)); key = 'mic'; }
+  if (tab.phase === 'frozen') { body = h('span', { class: 'tab-status frozen' }, icon('snowflake', size * 0.7)); key = 'frozen'; }
+  else if (tab.capturing) { body = h('span', { class: 'tab-status live' }, icon('mic.fill', size * 0.7)); key = 'mic'; }
   else if (tab.phase === 'terminated') { body = h('span', { class: 'tab-status' }, icon('exclamationmark.triangle', size * 0.7)); key = 'failed'; }
   else if (tab.loading) { body = ProgressRing(tab.progress, size); key = 'ring'; }
   else { body = SiteIcon(tab, size, plain); key = 'site'; }
@@ -25,10 +26,13 @@ export function TabIcon(tab, size = 16, plain = false) {
     h('span', { class: 'tab-icon-body', key, enter: 'fade' }, body));
 }
 
+function toggleFreeze(tab) { send('tab.toggleFreeze', { id: tab.id }); }
+
 export function tabMenu(tab) {
   return () => [
     item(T("дублировать", "Дублировать"), () => send('tab.duplicate', { id: tab.id }), { symbol: 'plus.square.on.square' }),
     item(tab.pinned ? T("открепить", "Открепить") : T("закрепить", "Закрепить"), () => send('tab.pin', { id: tab.id }), { symbol: tab.pinned ? 'pin.slash' : 'pin' }),
+    item(tab.phase === 'frozen' ? T("разфризить", "Разфризить") : T("зафризить", "Зафризить"), () => toggleFreeze(tab), { symbol: 'snowflake', enabled: !!tab.url }),
     item(T("перезагрузить", "Перезагрузить"), () => send('tab.reload', { id: tab.id }), { symbol: 'arrow.clockwise', enabled: !!tab.url }),
     item(T("копировать адрес", "Копировать адрес"), () => send('tab.copyAddress', { id: tab.id }), { symbol: 'link', enabled: !!tab.url }),
     item(T("открыть в новом окне", "Открыть в новом окне"), () => send('tab.toNewWindow', { id: tab.id }), { symbol: 'macwindow' }),
@@ -51,17 +55,24 @@ function interactions(tab) {
 
 function accessibleName(tab) { return (tab.pinned ? T("закреплена: ", "Закреплена: ") : '') + tabTitle(tab); }
 
+function tabActivation(tab) {
+  return {
+    onClick: () => selectTab(tab.id),
+    'aria-description': tab.phase === 'frozen' ? T("вкладка зафрижена", "Вкладка зафрижена") :
+      tab.phase === 'restored' ? T("ещё не загружена", "Ещё не загружена") : null,
+  };
+}
+
 export function TabRow(tab, isHorizontal, style) {
   const isSelected = state.selectedId === tab.id;
   const title = tabTitle(tab);
   return h('div', {
-    class: cx('tab', { selected: isSelected, h: isHorizontal, restored: tab.phase === 'restored', pinned: tab.pinned }),
+    class: cx('tab', { selected: isSelected, h: isHorizontal, restored: tab.phase === 'restored', frozen: tab.phase === 'frozen', pinned: tab.pinned }),
     key: tab.id, flip: !isHorizontal, enter: 'pop', exit: 'pop', style, ...interactions(tab),
   },
     h('button', {
       class: 'tab-main press', type: 'button', role: 'tab', 'aria-selected': isSelected ? 'true' : 'false', 'aria-label': accessibleName(tab),
-      'aria-description': isSelected ? T("выбрана", "Выбрана") : tab.phase === 'restored' ? T("ещё не загружена", "Ещё не загружена") : null,
-      onClick: () => selectTab(tab.id),
+      ...tabActivation(tab),
     }, TabIcon(tab), h('span', { class: 'tab-title clip' }, title)),
     isHorizontal && tab.pinned ? h('span', { class: 'tab-pin', 'aria-hidden': 'true' }, icon('pin', 10, 'regular')) : null,
     IconButton('xmark', T("закрыть: ", "Закрыть: ") + title, { size: 22, cls: 'tab-close', onClick: event => { event.stopPropagation(); closeTab(tab.id); } }));
@@ -81,7 +92,7 @@ function CloseBadge(tab) {
 export function PinnedTile(tab) {
   const isSelected = state.selectedId === tab.id;
   return h('div', { class: cx('tile pinned-tile', { selected: isSelected }), key: tab.id, flip: true, enter: 'pop', exit: 'pop', ...interactions(tab) },
-    h('button', { class: 'tile-main press', type: 'button', title: tab.title || tab.host || '', 'aria-label': T("закреплена: ", "Закреплена: ") + tabTitle(tab), 'aria-pressed': isSelected ? 'true' : 'false', onClick: () => selectTab(tab.id) },
+    h('button', { class: 'tile-main press', type: 'button', title: tab.title || tab.host || '', 'aria-label': accessibleName(tab), 'aria-pressed': isSelected ? 'true' : 'false', ...tabActivation(tab) },
       TabIcon(tab, 20)),
     CloseBadge(tab));
 }
@@ -90,7 +101,7 @@ export function PinnedTile(tab) {
 export function RailTile(tab) {
   const isSelected = state.selectedId === tab.id;
   return h('div', { class: cx('tile rail-tile', { selected: isSelected }), key: tab.id, flip: true, enter: 'pop', exit: 'pop', ...interactions(tab) },
-    h('button', { class: 'tile-main press', type: 'button', title: tabTitle(tab), 'aria-label': accessibleName(tab), 'aria-pressed': isSelected ? 'true' : 'false', onClick: () => selectTab(tab.id) },
+    h('button', { class: 'tile-main press', type: 'button', title: tabTitle(tab), 'aria-label': accessibleName(tab), 'aria-pressed': isSelected ? 'true' : 'false', ...tabActivation(tab) },
       TabIcon(tab, 20, true)),
     tab.pinned ? h('span', { class: 'rail-pin', 'aria-hidden': 'true' }, icon('pin', 8, 'bold')) : null,
     CloseBadge(tab));

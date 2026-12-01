@@ -631,7 +631,7 @@ mica удалена⟩mica is removed⟩mica is removed
 Ярлык есть в меню «Пуск». Вкладки, закладки и настройки хранятся только на этом компьютере.⟩the shortcut is in the Start menu. tabs, bookmarks and settings are stored only on this computer.⟩The shortcut is in the Start menu. Tabs, bookmarks and settings are stored only on this computer.
 Ярлык на рабочем столе⟩desktop shortcut⟩Desktop shortcut
 доступ не запрошен⟩no access requested⟩no access requested
-Камера, микрофон, уведомления и ссылки в приложениях, за всё время: у решений нет даты⟩camera, microphone, notifications and app links, for all time: decisions have no date⟩Camera, microphone, notifications and app links, for all time: decisions have no date
+Камера, микрофон, уведомления, ссылки в приложениях и исключения для сертификатов. За всё время.⟩camera, microphone, notifications, app links and certificate exceptions. for all time.⟩Camera, microphone, notifications, app links and certificate exceptions. For all time.
 Закрыть все⟩close all tabs⟩Close All Tabs
 Не удалось зарегистрировать mica как браузер. Попробуйте ещё раз⟩could not register mica as a browser. try again⟩Could not register mica as a browser. Try again
 Показывать⟩show⟩Show
@@ -778,5 +778,14 @@ mica обновляет списки каждый день без cookie. Бло
 Поделиться…⟩share…⟩Share…
 Речь⟩speech⟩Speech
 Проверить элемент⟩inspect element⟩Inspect element
+Зафризить⟩freeze⟩Freeze
+Разфризить⟩unfreeze⟩Unfreeze
+Вкладка зафрижена⟩tab frozen⟩Tab frozen
+Сертификат сайта не прошёл проверку⟩the site’s certificate couldn’t be verified⟩The site’s certificate couldn’t be verified
+Вы можете открыть сайт на свой риск.⟩you can open the site at your own risk.⟩You can open the site at your own risk.
+Перейти на свой риск…⟩proceed at your own risk…⟩Proceed at your own risk…
+Открыть сайт с ошибкой сертификата?⟩open site with a certificate error?⟩Open site with a certificate error?
+Подлинность сайта не подтверждена. Пароли и другие данные могут быть перехвачены.⟩the site’s identity couldn’t be verified. passwords and other data could be intercepted.⟩The site’s identity couldn’t be verified. Passwords and other data could be intercepted.
+Разрешить всегда для этого сайта⟩always allow for this site⟩Always allow for this site
 """
 }

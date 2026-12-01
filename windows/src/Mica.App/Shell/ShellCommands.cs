@@ -40,11 +40,19 @@ public static class ShellCommands
             case "tab.close": if (TabOf(b, a) is { } close) b.Close(close); break;
             case "tab.move": if (Id(a) is { } moving && Id(a, "before") is { } before) b.Move(moving, before); break;
             case "tab.pin": if (TabOf(b, a) is { } pin) b.Pin(pin); break;
+            case "tab.toggleFreeze":
+                if (TabOf(b, a) is { } freeze)
+                {
+                    if (b.Selected == freeze) finds.Remove(b.Id);
+                    b.ToggleFreeze(freeze);
+                }
+                break;
             case "tab.duplicate": if (TabOf(b, a) is { } dup) b.Add(new SavedTab { Url = dup.Url, Title = dup.Title }); break;
             case "tab.copyAddress": if (TabOf(b, a)?.Url is { } address) CopyText(address); break;
             case "tab.toNewWindow": if (TabOf(b, a) is { } moved) { var window = store.NewWindow(b.PrivateMode); if (moved.Url is { } u) window.Selected?.Load(u); } break;
             case "tab.closeOthers": if (TabOf(b, a) is { } keep) foreach (var other in b.Tabs.Where(t => t.Id != keep.Id && !t.Pinned).ToList()) b.Close(other); break;
             case "tab.closeAll": b.CloseAll(); break;
+            case "tab.certificateException": if (TabOf(b, a) is { } warning) await warning.ConfirmCertificateException(); break;
             case "tab.reload": TabOf(b, a)?.Reload(); break;
             case "tab.stop": TabOf(b, a)?.Stop(); break;
             case "tab.back": if (TabOf(b, a) is { } back) { back.Error = null; back.GoBack(); back.Changed2(); } break;

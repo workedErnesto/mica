@@ -125,8 +125,8 @@ public static class ShellState
             foreach (var part in AddressDisplay.Parts(url, browser.Prefs.Address)) parts.Push(new JsonObject { ["text"] = part.Text, ["dim"] = part.Dim });
             node["address"] = parts;
         }
-        if (tab.Error is { } error) node["error"] = new JsonObject { ["message"] = error, ["certificate"] = tab.CertificateFailure };
-        if (!tab.Loading && tab.Phase != TabPhase.Terminated) Icon(node, browser.Favicons, url, look.Dark);
+        if (tab.Error is { } error) node["error"] = new JsonObject { ["message"] = error, ["certificate"] = tab.CertificateFailure, ["certificateOrigin"] = tab.CertificateExceptionOrigin };
+        if (!tab.Loading && tab.Phase is not (TabPhase.Terminated or TabPhase.Frozen)) Icon(node, browser.Favicons, url, look.Dark);
         return node;
     }
 
@@ -409,7 +409,7 @@ public static class ShellState
             foreach (var f in q.Fields ?? []) fields.Push(new JsonObject { ["label"] = f.Label, ["value"] = f.Value, ["secret"] = f.Secret });
             alert = new JsonObject
             {
-                ["id"] = q.Id, ["title"] = q.Title, ["text"] = q.Text, ["buttons"] = Strings(q.Buttons), ["destructive"] = q.Destructive,
+                ["id"] = q.Id, ["title"] = q.Title, ["text"] = q.Text, ["buttons"] = Strings(q.Buttons), ["destructive"] = q.Destructive, ["defaultToCancel"] = q.DefaultToCancel,
                 ["choices"] = q.Choices is null ? null : Strings(q.Choices), ["fields"] = fields, ["cancel"] = 0, ["remember"] = q.Remember,
             };
             // On top of the card: the site's icon for a page's dialog. mica's own questions have none, its icon

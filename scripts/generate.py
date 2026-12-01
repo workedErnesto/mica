@@ -248,7 +248,8 @@ public enum English {
     plain = {group: {key: value_doc(entry)[0] for key, entry in tokens[group].items()} for group in ('chrome', 'space', 'radius')}
     motion = {key: ({k: v for k, v in value.items() if k != 'doc'} if isinstance(value, dict) else value) for key, value in m.items()}
     keymap = json.loads((shared / 'keymap.json').read_text())['commands']
-    glyph_names = sorted(json.loads((shared / 'glyphs.json').read_text())['glyphs'])
+    glyphs = json.loads((shared / 'glyphs.json').read_text())
+    glyph_names = sorted(glyphs['glyphs'])
     js = '// ' + HEADER.format(src='tokens.json, keymap.json, profiles.json, glyphs.json and version.txt') + '\n'
     js += 'export const version = ' + json.dumps(version) + ';\n'
     js += 'export const geometry = ' + json.dumps(plain, indent=2) + ';\n'
@@ -257,6 +258,7 @@ public enum English {
     js += 'export const keymap = ' + json.dumps({command: keys['windows'] for command, keys in keymap.items()}, indent=2) + ';\n'
     js += 'export const profileCatalog = ' + json.dumps({'icons': profiles['icons'], 'backgrounds': profiles['backgrounds'], 'standard': profiles['standard']}, indent=2) + ';\n'
     js += 'export const glyphNames = ' + json.dumps(glyph_names) + ';\n'
+    js += 'export const glyphPaths = ' + json.dumps(glyphs['shellPaths'], indent=2) + ';\n'
     out['windows/shell/js/gen/tokens.g.js'] = js
     table = {}
     for row in rows:

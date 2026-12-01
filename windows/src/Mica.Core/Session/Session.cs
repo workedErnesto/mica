@@ -6,7 +6,8 @@ public sealed class SavedTab
     public string? Url { get; set; }
     public string Title { get; set; } = "";
     public bool Pinned { get; set; }
-    public SavedTab Copy() => new() { Id = Id, Url = Url, Title = Title, Pinned = Pinned };
+    public bool Frozen { get; set; }
+    public SavedTab Copy() => new() { Id = Id, Url = Url, Title = Title, Pinned = Pinned, Frozen = Frozen };
 }
 
 public sealed class SavedWindow
@@ -42,12 +43,12 @@ public sealed class Session
     static bool IsWeb(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https");
 }
 
-public enum TabPhase { Fresh, Restored, Live, Terminated }
+public enum TabPhase { Fresh, Restored, Live, Terminated, Frozen }
 
 public static class TabPolicy
 {
     public static bool ShouldLoadOnRestore(SavedTab tab, Guid? selected, Preferences preferences) =>
-        tab.Id == selected || !preferences.LazyRestore || preferences.EagerHosts.Contains(AddressParser.Host(tab.Url)?.ToLowerInvariant() ?? "");
+        !tab.Frozen && (tab.Id == selected || !preferences.LazyRestore || preferences.EagerHosts.Contains(AddressParser.Host(tab.Url)?.ToLowerInvariant() ?? ""));
 
     public static List<SavedTab> Moving(IReadOnlyList<SavedTab> tabs, Guid id, Guid before)
     {
