@@ -461,7 +461,7 @@ public static class ShellState
                 ["quitHold"] = browser.QuitHolding ? QuitHold.Duration : null,
                 ["passwordOffer"] = PasswordOffer(browser, look),
             },
-            ["start"] = Start(browser, look, seed),
+            ["start"] = browser.Selected is { WebView: null, Url: null, Error: null } ? Start(browser, look, seed) : null,
             ["site"] = Site(browser),
             ["findResult"] = ShellCommands.FindResult(browser),
             ["clearData"] = browser.ShowClearData ? new JsonObject

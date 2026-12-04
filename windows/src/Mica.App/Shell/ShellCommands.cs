@@ -261,7 +261,6 @@ public static class ShellCommands
                 { store.Importer.Select(importProfile); store.Importer.Run(); }
                 break;
             case "import.choose": if (b.Window is { } importWindow) store.Importer.ChooseExport(Win32.Handle(importWindow)); break;
-            case "import.profile": break;
 
             case "alert.answer":
                 if ((int)Num(a, "id", -1) is var question and >= 0)

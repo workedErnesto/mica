@@ -1,7 +1,7 @@
 // Entry of the mica shell. Connects to the host, applies the window's look, renders the window and reports to the
 // host where the page goes and which parts of the top bar move the window.
 
-import { installMotion, isReduced } from './core/motion.js';
+import { installMotion, isReduced, springs } from './core/motion.js';
 import { connect, onState, onEvent, send, hosted } from './core/host.js';
 import { mount, setState, watchState, watchLayout, update, ui, state, animate } from './core/app.js';
 import { Root } from './shell/root.js';
@@ -36,6 +36,11 @@ installMotion();
 
 function applyLook(next) {
   const root = document.documentElement, a = next.appearance;
+  const previous = state?.appearance;
+  if (next.system.captionHeight !== state?.system.captionHeight || !state) {
+    root.style.setProperty('--caption-bar', (next.system.captionHeight || 48) + 'px');
+  }
+  if (previous && Object.keys(a).every(key => a[key] === previous[key])) return;
   root.dataset.theme = a.dark ? 'dark' : 'light';
   if (a.contrast) root.dataset.contrast = 'more'; else delete root.dataset.contrast;
   if (a.accent) {
@@ -46,7 +51,6 @@ function applyLook(next) {
   } else delete root.dataset.accent;
   root.style.setProperty('--shell-alpha', a.glass ? a.shellAlpha : 1);
   root.style.setProperty('--start-alpha', a.glass ? a.startAlpha : 1);
-  root.style.setProperty('--caption-bar', (next.system.captionHeight || 48) + 'px');
 }
 
 // Which changes animate, and with which spring (the .animation(..., value:) modifiers of BrowserRoot).
@@ -77,8 +81,21 @@ onEvent((name, args) => {
     case 'menu': openAppMenu(); break;
     case 'saveMenu': openSaveMenu(); break;
     case 'pageMenu': openPageMenu(args); break;
+    case 'pagePreview': update(u => { u.pagePreview = args.generation ?? null; }); break;
+    case 'cover.ready':
+      if (args.id === coverId) delete document.documentElement.dataset.coverPending;
+      break;
     case 'focusFind': focusFind(); break;
-    case 'closeMenus': closeMenu(false); closePopover(); break;
+    case 'closeMenus': closeMenu(); closePopover(); break;
+    case 'captionMenu': {
+      const { x, y } = args;
+      const hit = document.elementFromPoint(x, y);
+      const target = hit?.matches('.bar-top') ? hit.querySelector('.topbar') : hit;
+      target?.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2,
+      }));
+      break;
+    }
     case 'entered': update(u => { u.entered = false; }); break;
     default: break;
   }
@@ -86,28 +103,49 @@ onEvent((name, args) => {
 
 // Geometry for the host: the page rectangle and the caption regions of the window, in DIPs.
 let lastReport = '';
-let tracking = 0;
+let trackUntil = 0;
+let trackingFrame = 0;
+let lastCover = false;
+let coverId = 0;
 function report() {
   if (!state) return;
   const hole = document.querySelector('.page-hole');
   const rect = hole ? hole.getBoundingClientRect() : null;
+  const radius = 10;
+  const activeCover = coversPage();
+  const covered = activeCover || !!document.querySelector('.menu-layer[inert], .modal-layer[inert], .command-layer[inert], .customize-host[inert], .offer[inert], .quit-hold-layer[inert]');
+  if (covered !== lastCover) {
+    lastCover = covered;
+    coverId++;
+    // Keep the entire overlay hidden until the host can present it above the site.
+    document.documentElement.toggleAttribute('data-cover-pending', hosted && covered && !!rect);
+  }
   const caption = [], passthrough = [];
-  const bands = document.querySelectorAll('.bar-top, .band, .bar-under, .strip-host');
-  for (const band of bands) {
-    const r = band.getBoundingClientRect();
-    if (r.height > 0) caption.push([r.left, r.top, r.width, r.height]);
-    for (const el of band.querySelectorAll('button, input, .tab, .tile, .pill, .dropzone, .edit-tile, [role="slider"]')) {
-      const b = el.getBoundingClientRect();
-      if (b.width > 0 && b.height > 0) passthrough.push([b.left, b.top, b.width, b.height]);
+  const clientChrome = covered || document.documentElement.hasAttribute('data-dragging');
+  if (clientChrome) {
+    const height = Math.min(window.innerHeight, state.system.captionHeight || 48);
+    const inset = state.window.fullScreen ? 0 : state.system.captionInset;
+    passthrough.push([0, 0, window.innerWidth - inset, height], [0, height, window.innerWidth, window.innerHeight - height]);
+  } else {
+    for (const band of document.querySelectorAll('.bar-top, .band, .bar-under, .strip-host')) {
+      if (band.closest('[inert]')) continue;
+      const r = band.getBoundingClientRect();
+      if (r.height > 0) caption.push([r.left, r.top, r.width, r.height]);
+      for (const el of band.querySelectorAll('button, input, .tab, .tile, .pill, .dropzone, .edit-tile, [role="slider"]')) {
+        const b = el.getBoundingClientRect();
+        if (b.width > 0 && b.height > 0) passthrough.push([b.left, b.top, b.width, b.height]);
+      }
     }
   }
   const payload = {
     page: rect ? [rect.left, rect.top, rect.width, rect.height] : null,
-    covered: coversPage(),
-    keepPage: keepsPageKeyboard(),
-    caption: state.overlay.customizingToolbar || document.documentElement.hasAttribute('data-dragging') ? [] : caption,
+    covered,
+    coverId,
+    find: !!rect && state.overlay.find,
+    keepPage: activeCover ? keepsPageKeyboard() : !!document.querySelector('.offer[inert]'),
+    caption,
     passthrough,
-    radius: 10,
+    radius,
   };
   const text = JSON.stringify(payload, (key, value) => typeof value === 'number' ? Math.round(value * 100) / 100 : value);
   if (text === lastReport) return;
@@ -116,17 +154,21 @@ function report() {
 }
 
 /// While an animation moves the card (layout change, panel opening), the page follows it frame by frame.
-function follow(ms) {
-  const until = performance.now() + ms;
-  if (tracking > until) return;
-  const running = tracking > performance.now();
-  tracking = until;
-  if (running) return;
-  const tick = () => { report(); if (performance.now() < tracking) requestAnimationFrame(tick); };
-  requestAnimationFrame(tick);
+function followLayout() {
+  trackUntil = Math.max(trackUntil, performance.now() + Math.max(springs.panel.ms, springs.snappy.ms));
+  if (trackingFrame) return;
+  const tick = now => {
+    report();
+    trackingFrame = now < trackUntil ? requestAnimationFrame(tick) : 0;
+  };
+  trackingFrame = requestAnimationFrame(tick);
 }
 
-watchLayout(() => { report(); if (document.documentElement.hasAttribute('data-anim')) follow(700); });
+watchLayout(spring => {
+  report();
+  if (spring && !isReduced()) followLayout();
+});
+window.addEventListener('mica-transition-end', report);
 window.addEventListener('resize', () => { update(); });
 new ResizeObserver(() => report()).observe(document.documentElement);
 
@@ -152,6 +194,32 @@ window.addEventListener('keydown', event => {
 window.addEventListener('contextmenu', event => {
   if (!event.defaultPrevented && !(event.target.closest && event.target.closest('input, textarea, .selectable'))) event.preventDefault();
 });
+
+// Keep tooltips in the shell. WebView2's native tooltip can outlive the control that opened it.
+let tooltipTarget = null, tooltipTimer;
+function hideTooltip() {
+  clearTimeout(tooltipTimer);
+  tooltipTarget = null;
+  if (ui.tooltip) update(u => { u.tooltip = null; });
+}
+window.addEventListener('pointermove', event => {
+  const target = event.target.closest?.('[data-tooltip]');
+  if (target === tooltipTarget) return;
+  hideTooltip();
+  if (!target || target.closest('[inert], :disabled, .menu-layer')) return;
+  tooltipTarget = target;
+  tooltipTimer = setTimeout(() => {
+    if (!target.isConnected || !target.matches(':hover') || (coversPage() && !target.closest('.modal-layer, .command-layer, .customize-host'))) {
+      hideTooltip();
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    update(u => { u.tooltip = { text: target.dataset.tooltip, x: (rect.left + rect.right) / 2, y: rect.bottom + 5 }; });
+  }, 650);
+});
+for (const name of ['pointerdown', 'keydown', 'blur', 'resize', 'contextmenu', 'wheel'])
+  window.addEventListener(name, hideTooltip, true);
+document.documentElement.addEventListener('pointerleave', hideTooltip);
 
 // Text selection and dragging of shell images look like a web page; the shell is an application.
 window.addEventListener('dragstart', event => { if (!(event.target.closest && event.target.closest('input'))) event.preventDefault(); });

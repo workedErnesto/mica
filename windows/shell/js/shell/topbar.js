@@ -44,7 +44,7 @@ function ProfileButton() {
   const profile = state.profile;
   const label = T("профиль: ", "Профиль: ") + profile.name;
   return h('button', { class: 'ib profile-button', type: 'button', title: label, 'aria-label': label, 'aria-haspopup': 'menu', onClick: event => openMenuBelow(profileEntries(), event.currentTarget) },
-    ProfileMark(profile, 28 * 0.64, { key: profile.id }));
+    ProfileMark(profile, 15, { key: profile.id }));
 }
 
 export function saveEntries() {
@@ -106,7 +106,7 @@ export function appMenu() {
     divider,
     item(T("настройки…", "Настройки…"), run('settings'), { symbol: 'gearshape', keys: keys('settings') }),
     item(T("о mica", "О mica"), () => send('settings.open', { section: 'about' }), { symbol: 'info.circle' }),
-    item(T("завершить mica", "Завершить mica"), () => send('app.quit'), { keys: keys('quit') }),
+    item(T("завершить mica", "Завершить mica"), () => send('app.quit'), { symbol: 'xmark', keys: keys('quit') }),
   ];
 }
 

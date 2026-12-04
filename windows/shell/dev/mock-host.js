@@ -110,7 +110,7 @@ export class MockHost {
       search: 'duckDuckGo', blocking: true, blockerCount: 3512, blockerStatus: '', blockerUpdating: false, blockingExceptions: s.prefs.blockingExceptions || [],
       restore: true, lazyRestore: true, eagerHosts: [], notificationRequests: true, permissions: [{ origin: 'https://meet.example.com', capability: 'camera', decision: 'allow' }],
       offerPasswords: true, fillPasswords: true, passwords: { logins: [{ id: 'l1', origin: 'https://github.com', host: 'github.com', username: 'whoa' }, { id: 'l2', origin: 'https://www.moysklad.ru', host: 'www.moysklad.ru', username: '' }], never: [] },
-      importer: { browsers: [{ id: 'chrome', name: 'Google Chrome', profiles: [{ path: 'Default', name: 'Default' }], selected: 'Default' }, { id: 'edge', name: 'Microsoft Edge', profiles: [{ path: 'Default', name: 'Default' }, { path: 'Profile 1', name: 'Work' }], selected: 'Default' }] },
+      importer: { running: false, browsers: [{ id: 'chrome:default', name: 'Google Chrome' }, { id: 'edge:default', name: 'Microsoft Edge, Default' }, { id: 'edge:work', name: 'Microsoft Edge, Work' }] },
       version: '0.3.0', engine: '142.0.3595.0', updateChecks: true, profileOpening: 'ask', editingProfile: s.profile.id,
       appIcons: [],
     };

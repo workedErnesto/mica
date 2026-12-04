@@ -13,7 +13,7 @@ import { SettingsView, OnboardingView } from './settings.js';
 /// Window-level card over a dimmed shell and page. A click on the scrim or Esc calls `dismiss` when given.
 function Modal(key, width, height, body, dismiss) {
   return h('div', {
-    class: 'modal-layer', key, enter: 'fade', exit: { name: 'fade', float: false },
+    class: 'modal-layer', key, enter: 'fade', exit: { name: 'modal', float: false, targets: '.modal, .scrim' },
     onKeyDown: event => { if (event.key === 'Escape' && dismiss) { dismiss(); event.stopPropagation(); } },
   },
     h('div', { class: 'scrim', onPointerDown: dismiss || null }),
@@ -139,7 +139,7 @@ function PasswordOffer(offer) {
     h('div', {
       class: cx('offer', offer.edge), key: 'password-offer', role: 'listbox', 'aria-label': T("предложение пароля", "Предложение пароля"),
       style: { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' },
-      enter: 'offer-' + offer.edge, exit: { name: 'fade', float: false },
+      enter: 'offer-' + offer.edge, exit: { name: 'offer-' + offer.edge, float: false },
       onKeyDown: event => { if (event.key === 'Escape') { choose(-1); event.stopPropagation(); } },
     },
       h('div', { class: 'offer-caption clip' }, fill ? T("сохранённые пароли", "Сохранённые пароли") : T("новый пароль", "Новый пароль")),

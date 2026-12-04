@@ -15,6 +15,7 @@ export const ui = {
   submenu: null,
   popover: null,         // form popover: { id, anchor: DOMRect, render }
   tooltip: null,
+  pagePreview: null,
   sidebarDrag: null,     // sidebar width while its edge is dragged
   drag: null,            // what is being dragged: { kind, id, x, y, over }
   command: { text: '', highlighted: 0, items: [], seq: 0 },
@@ -88,7 +89,7 @@ function flush() {
   if (spring) play(root, first, spring);
   const run = afterRender.splice(0);
   for (const fn of run) fn();
-  for (const fn of layoutWatchers) fn();
+  for (const fn of layoutWatchers) fn(spring);
 }
 
 const layoutWatchers = [];

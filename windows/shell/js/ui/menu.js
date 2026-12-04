@@ -6,7 +6,7 @@
 import { h, cx } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { ui, update, invalidate } from '../core/app.js';
-import { springs, isReduced, hover } from '../core/motion.js';
+import { enter, hover } from '../core/motion.js';
 import { ProfileMark } from './profile.js';
 
 export const divider = 'divider';
@@ -38,11 +38,11 @@ export function openMenuBelow(entries, element) {
 function present(entries, where, onClose) {
   const list = tidy(entries);
   if (!list.length) { if (onClose) onClose(); return; }
-  closeMenu(false);
+  closeMenu();
   update(u => { u.menu = { id: ++sequence, entries: list, where, highlighted: -1, onClose }; u.submenu = null; });
 }
 
-export function closeMenu(animated = true) {
+export function closeMenu() {
   if (!ui.menu) return;
   const closing = ui.menu;
   update(u => { u.menu = null; u.submenu = null; });
@@ -91,8 +91,7 @@ function place(el, where) {
   el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
   el.style.transformOrigin = originX + ' ' + originY;
   // Grows from the click point or the button it hangs from, as MenuView does.
-  if (isReduced()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, easing: 'ease-out' });
-  else el.animate([{ opacity: 0, transform: 'scale(0.95)' }, { opacity: 1, transform: 'none' }], { duration: springs.menu.ms, easing: springs.menu.easing });
+  enter(el, 'menu');
 }
 
 function choose(menu, entry) {
@@ -114,7 +113,7 @@ function MenuBody(menu, isChild) {
   const symbols = menu.entries.some(entry => entry !== divider && (entry.symbol || entry.profile));
   return h('div', {
     class: 'menu', role: 'menu', key: 'menu-' + menu.id, onMount: el => place(el, menu.where),
-    exit: { name: 'fade', float: false, outMs: 100 },
+    exit: { name: 'menu', float: false },
     onPointerDown: event => event.stopPropagation(),
     onContextMenu: event => {
       event.preventDefault(); event.stopPropagation();
@@ -145,6 +144,7 @@ export function MenuLayer() {
   if (!menu) return null;
   return h('div', {
     class: 'menu-layer', key: 'menu-layer',
+    exit: { name: 'menu', float: false, targets: '.menu' },
     onPointerDown: event => {
       if (ui.submenu) { update(u => { u.submenu = null; }); return; }
       closeMenu();
@@ -177,8 +177,8 @@ export function menuKey(event) {
   return true;
 }
 
-window.addEventListener('resize', () => { closeMenu(false); closePopover(); });
-window.addEventListener('blur', () => closeMenu(false));
+window.addEventListener('resize', () => { closeMenu(); closePopover(); });
+window.addEventListener('blur', closeMenu);
 
 // Popovers: a raised card without an arrow that grows out of the control that opened it. A sticky one (a form)
 // stays open when the window loses focus; it closes on its own buttons, Esc, a click elsewhere or a resize.
@@ -206,8 +206,7 @@ function placePopover(el, popover) {
   el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
   const origin = Math.min(Math.max((middle - x) / width, 0), 1);
   el.style.transformOrigin = (origin * 100).toFixed(1) + '% ' + (below ? '0%' : '100%');
-  if (isReduced()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, easing: 'ease-out' });
-  else el.animate([{ opacity: 0, transform: `translateY(${below ? -4 : 4}px) scale(0.94)` }, { opacity: 1, transform: 'none' }], { duration: springs.popover.ms, easing: springs.popover.easing });
+  enter(el, { name: 'popover', from: { opacity: 0, translate: below ? '0 -4px' : '0 4px', scale: 0.94 } });
 }
 
 export function PopoverLayer() {
@@ -215,11 +214,12 @@ export function PopoverLayer() {
   if (!popover) return null;
   return h('div', {
     class: 'menu-layer popover-layer', key: 'popover-layer',
+    exit: { name: 'popover', float: false, targets: '.popover' },
     // The click only closes the form, as with a popover; a right click still opens its menu.
     onPointerDown: event => { if (event.target === event.currentTarget) closePopover(); },
   }, h('div', {
     class: 'popover', role: 'dialog', 'aria-modal': 'true', key: 'popover-' + popover.serial, style: { width: popover.width ? popover.width + 'px' : null },
-    onMount: el => placePopover(el, popover), exit: { name: 'fade', float: false, outMs: 100 },
+    onMount: el => placePopover(el, popover),
     onKeyDown: event => { if (event.key === 'Escape') { closePopover(); event.stopPropagation(); } },
   }, popover.render()));
 }

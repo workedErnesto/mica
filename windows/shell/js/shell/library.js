@@ -255,7 +255,7 @@ export function LibraryPanel(panel) {
   if (panel === 'extensions') body = Extensions();
   else if (panel === 'downloads') body = Downloads();
   else body = Visits(panel);
-  return h('aside', { class: 'library', 'aria-label': panelTitle(panel) },
+  return h('aside', { class: 'library', key: 'library', 'aria-label': panelTitle(panel), enter: 'fade', exit: { name: 'fade', float: false } },
     h('div', { class: 'library-head' },
       h('div', { class: 'library-title' }, panelTitle(panel)),
       IconButton('xmark', T("закрыть панель", "Закрыть панель"), { onClick: () => send('panel.set', { panel: null }) })),

@@ -7,13 +7,14 @@
 .shell-fill { position: absolute; inset: 0; z-index: -1; background: color-mix(in srgb, var(--shell-tint) calc(var(--shell-alpha) * 100%), transparent); transition: background-color var(--ease-hover); }
 
 .bar-top { flex: none; height: var(--caption-bar); position: relative; }
-.bar-top .topbar { height: var(--caption-bar); }
+.bar-top .topbar { height: var(--bar); top: calc((var(--caption-bar) - var(--bar)) / 2); }
 .bar-under { flex: none; height: var(--bar); margin-top: -4px; position: relative; }
 .band { flex: none; display: flex; align-items: center; }
 .strip-host { flex: none; padding: 0 var(--gutter) var(--gutter); }
 
 .body { flex: 1 1 0; min-height: 0; display: flex; position: relative; }
-.workspace { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: var(--gutter); padding-bottom: var(--gutter); }
+.workspace { position: relative; flex: 1 1 0; min-width: 0; display: flex; padding: 0 var(--gutter) var(--gutter); }
+:root[data-anim="panel"] .workspace { transition: padding-inline var(--spring-panel-ms) var(--spring-panel); }
 .root.covered .page-hole { pointer-events: none; }
 
 /* Top bar */
@@ -25,6 +26,7 @@
 .tb-inner-side.end { justify-content: flex-end; }
 .tb-zones { position: absolute; inset: 0; display: flex; align-items: center; }
 .tool { display: inline-flex; flex: none; }
+.tool .glyph { scale: 0.8; }
 .swap { display: inline-flex; }
 .private-badge { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; color: var(--text2); flex: none; }
 .save-button { position: relative; display: inline-flex; width: 28px; height: 28px; }
@@ -64,6 +66,7 @@
 
 /* Sidebar */
 .sidebar-host { position: relative; flex: none; height: 100%; transition: width var(--spring-panel-ms) var(--spring-panel); }
+.sidebar-host.closed { pointer-events: none; }
 .sidebar-host.dragging, :root:not([data-anim]) .sidebar-host { transition: none; }
 .sidebar { position: absolute; inset: 0; }
 .sidebar-full, .rail { position: absolute; inset: 0; display: flex; flex-direction: column; }
@@ -171,11 +174,10 @@
 .strip-plus {
   position: absolute; top: 0; left: 0; width: 32px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
   color: var(--text2); background: var(--hover); --press: 0.92;
-  transition: transform var(--spring-snappy-ms) var(--spring-snappy), background-color var(--ease-hover), color var(--ease-hover);
+  transition: left var(--spring-snappy-ms) var(--spring-snappy), transform var(--spring-press-ms) var(--spring-press), background-color var(--ease-hover), color var(--ease-hover);
 }
-:root:not([data-anim]) .strip-plus { transition: background-color var(--ease-hover), color var(--ease-hover); }
+:root:not([data-anim]) .strip-plus { transition: transform var(--spring-press-ms) var(--spring-press), background-color var(--ease-hover), color var(--ease-hover); }
 .strip-plus:hover { background: var(--pressed); color: var(--ink); }
-.strip-plus:active { scale: 0.92; }
 
 /* Content card */
 .card {
@@ -186,14 +188,23 @@
 .card:not(.on-start) { background: transparent; }
 .card.see { background: color-mix(in srgb, var(--canvas) calc(var(--start-alpha) * 100%), transparent); box-shadow: 0 0 0 1px var(--hairline); }
 .page-hole { position: absolute; inset: 0; }
+.page-preview { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+:root[data-cover-pending] :is(.menu-layer, .modal-layer, .command-layer, .customize-host, .card-dim, .offer, .quit-hold-layer) { opacity: 0 !important; }
 .card-dim { position: absolute; inset: 0; background: rgb(0 0 0 / 0.18); }
-.library-host { position: relative; flex: none; height: 100%; transition: width var(--spring-panel-ms) var(--spring-panel); }
-.library { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--surface) calc(var(--start-alpha) * 100%), transparent); box-shadow: 0 0 0 1px var(--hairline); }
+.library-host {
+  position: relative; flex: none; height: 100%; overflow: clip; overflow-clip-margin: 1px;
+  transition: width var(--spring-panel-ms) var(--spring-panel), margin-left var(--spring-panel-ms) var(--spring-panel);
+}
+.library-host.closed { pointer-events: none; }
+:root:not([data-anim]) .library-host { transition: none; }
+.library { position: absolute; inset: 0 0 0 auto; width: var(--library-width); display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--surface) calc(var(--start-alpha) * 100%), transparent); box-shadow: 0 0 0 1px var(--hairline); }
 .customize-host { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; justify-content: center; pointer-events: none; z-index: 5; }
 .customize-host > * { pointer-events: auto; }
 
 /* Find bar and error page */
-.findbar { position: absolute; top: 10px; right: 10px; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; }
+.card:has(.findbar) { background: var(--canvas); }
+.card:has(.findbar) .page-hole { top: 44px; }
+.findbar { position: absolute; top: 6px; right: 10px; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; }
 .findbar-glass { color: var(--text3); padding-left: 8px; display: inline-flex; }
 .findbar-input { width: 180px; font-size: 13px; height: 24px; }
 .findbar-miss { font-size: 11.5px; color: var(--danger); }
@@ -321,7 +332,7 @@
   font-size: 12px; color: var(--text3); --press: 0.96; transition: transform var(--spring-press-ms) var(--spring-press), background-color var(--ease-hover), color var(--ease-hover);
 }
 .start-customize:hover { color: var(--ink); background: var(--hover); }
-.start-bar { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; width: min(520px, calc(100% - 24px)); display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.start-bar { position: absolute; inset-inline: 0; bottom: 12px; margin-inline: auto; width: min(520px, calc(100% - 24px)); display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .start-bar-label { font-size: 12px; color: var(--text2); white-space: nowrap; }
 
 /* Popovers with forms */

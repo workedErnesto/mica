@@ -86,6 +86,7 @@ function setProps(el, old, props, svg) {
 }
 
 function setProp(el, name, before, value, svg) {
+  if (name === 'title' && !svg) name = 'data-tooltip';
   if (name === 'class') { if (svg) el.setAttribute('class', value || ''); else el.className = value || ''; return; }
   if (name === 'style') { setStyle(el, before, value); return; }
   if (name[0] === 'o' && name[1] === 'n') { el[name.toLowerCase()] = value || null; return; }

@@ -43,9 +43,13 @@ function resizeHandle(sign) {
 function ContentCard(tab) {
   const start = !!tab && tab.start && !tab.error;
   const glass = state.appearance.glass;
+  const preview = ui.pagePreview;
   return h('div', { class: cx('card', { see: start && glass, 'on-start': start }), key: 'card', flip: true, onMount: cardEntrance },
     tab && start ? StartScreen(tab) : null,
-    tab && !start ? h('div', { class: 'page-hole', key: 'hole-' + tab.id }) : null,
+    tab && !start ? h('div', { class: 'page-hole', key: 'hole-' + tab.id }, preview == null ? null : h('img', {
+      class: 'page-preview', alt: '', key: preview, src: 'https://mica.icons/preview/' + preview,
+      onLoad: () => requestAnimationFrame(() => send('preview.ready', { generation: preview })),
+    })) : null,
     tab && tab.error ? ErrorPage(tab) : null,
     state.overlay.find && tab && !start ? FindBar(tab) : null,
     state.overlay.customizingToolbar ? h('div', { class: 'card-dim', key: 'dim', enter: 'fade', exit: 'fade' }) : null);
@@ -73,10 +77,13 @@ export function Root() {
   const caption = state.window.fullScreen ? 0 : state.system.captionInset;
   const panel = state.panel;
   const panelWidth = Math.min(340, width * 0.4);
-  const sidebar = edge ? h('div', {
-    class: cx('sidebar-host', edge, { collapsed, dragging: ui.sidebarDrag != null }), key: 'sidebar-' + edge, style: { width: sidebarWidth + 'px' },
-    enter: edge === 'left' ? 'slide-leading' : 'slide-trailing', exit: { name: edge === 'left' ? 'slide-leading' : 'slide-trailing', float: true },
-  }, Sidebar(edge, collapsed), collapsed ? null : resizeHandle(edge === 'left' ? 1 : -1)) : null;
+  const sidebar = side => {
+    const open = edge === side;
+    return h('div', {
+      class: cx('sidebar-host', side, { closed: !open, dragging: ui.sidebarDrag != null }),
+      key: 'sidebar-' + side, style: { width: (open ? sidebarWidth : 0) + 'px' },
+    }, open ? Sidebar(side, collapsed) : null, open && !collapsed ? resizeHandle(side === 'left' ? 1 : -1) : null);
+  };
 
   return h('div', { class: cx('root', 'layout-' + layout, { private: state.window.isPrivate, covered: coversPage() }) },
     h('div', { class: 'shell-fill', key: 'fill' }),
@@ -91,17 +98,24 @@ export function Root() {
           layout === 'top' ? h('div', { class: 'strip-host', key: 'strip-host', enter: 'fade', exit: 'fade' }, TabStrip(false, width - 2 * GUTTER)) : null,
         ],
     h('div', { class: 'body', key: 'body' },
-      edge === 'left' ? sidebar : null,
+      sidebar('left'),
       h('div', { class: 'workspace', key: 'workspace', style: { 'padding-left': edge === 'left' ? '0' : GUTTER + 'px', 'padding-right': edge === 'right' ? '0' : GUTTER + 'px' } },
         ContentCard(tab),
-        panel ? h('div', { class: 'library-host', key: 'library-' + panel, style: { width: panelWidth + 'px' }, enter: 'slide-trailing', exit: { name: 'slide-trailing', float: true } }, LibraryPanel(panel)) : null,
-        state.overlay.customizingToolbar ? h('div', { class: 'customize-host', key: 'customize-host' }, CustomizePanel()) : null),
-      edge === 'right' ? sidebar : null),
+        h('div', {
+          class: cx('library-host', { closed: !panel }), key: 'library-host',
+          style: { width: (panel ? panelWidth : 0) + 'px', 'margin-left': (panel ? GUTTER : 0) + 'px', '--library-width': panelWidth + 'px' },
+        }, panel ? LibraryPanel(panel) : null),
+        state.overlay.customizingToolbar ? h('div', { class: 'customize-host', key: 'customize-host', exit: { name: 'palette', float: false, targets: '.customize' } }, CustomizePanel()) : null),
+      sidebar('right')),
     state.overlay.commandBar ? CommandBar() : null,
     Overlays(),
     PopoverLayer(),
     MenuLayer(),
-    ui.tooltip ? h('div', { class: 'tooltip', key: 'tooltip', style: { left: ui.tooltip.x + 'px', top: ui.tooltip.y + 'px' } }, ui.tooltip.text) : null);
+    ui.tooltip ? h('div', { class: 'tooltip', key: 'tooltip', 'aria-hidden': 'true', onUpdate: el => {
+      const { x, y } = ui.tooltip;
+      el.style.left = Math.max(4, Math.min(x - el.offsetWidth / 2, window.innerWidth - el.offsetWidth - 4)) + 'px';
+      el.style.top = Math.min(y, window.innerHeight - el.offsetHeight - 4) + 'px';
+    } }, ui.tooltip.text) : null);
 }
 
 export { T };

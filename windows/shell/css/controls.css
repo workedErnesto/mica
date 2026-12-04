@@ -211,6 +211,7 @@
 /* NavItem */
 .nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
 .nav-thumb {
+  pointer-events: none;
   position: absolute; left: 0; right: 0; top: 0; height: 32px; border-radius: 10px; background: var(--selected); box-shadow: var(--shadow-lift);
   transform: translateY(calc(var(--i) * 34px));
   transition: transform var(--spring-snappy-ms) var(--spring-snappy);

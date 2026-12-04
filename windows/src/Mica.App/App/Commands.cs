@@ -11,6 +11,7 @@ public static class Commands
 {
     public static void Install(UIElement root, BrowserModel browser)
     {
+        root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         foreach (var (command, shortcuts) in Keymap.Windows)
         {
             foreach (var shortcut in shortcuts)

@@ -79,6 +79,8 @@ const presets = {
   'offer-below': { from: { opacity: 0, translate: '0 -4px', scale: tokens.popScale }, spring: 'snappy' },
   // ModalCard: scale 0.97 with opacity.
   modal: { from: { opacity: 0, scale: 0.97 }, spring: 'snappy' },
+  menu: { from: { opacity: 0, scale: 0.95 }, spring: 'menu' },
+  popover: { from: { opacity: 0, scale: 0.94 }, spring: 'popover' },
   // Command bar: scale 0.97 from the top edge and 6 px down.
   command: { from: { opacity: 0, translate: '0 -6px', scale: 0.97 }, spring: 'snappy' },
   // Toolbar palette: scale 0.98 from the top and 8 px down.
@@ -116,16 +118,21 @@ export function exit(el, spec, done) {
   const preset = resolve(spec);
   // The element leaves the layout at once and fades where it stood, as a removed SwiftUI view does.
   if (preset.float !== false) float(el);
-  el.style.pointerEvents = 'none';
+  el.inert = true;
   el.setAttribute('aria-hidden', 'true');
-  const to = reduced ? reducedFrames(preset.out || preset.from) : (preset.out || preset.from);
-  const curve = preset.fade || preset.outFade || reduced ? hover : springs[preset.spring || 'snappy'];
-  const ms = preset.outMs || curve.ms;
-  const animation = el.animate([neutral(to), to], { duration: ms, easing: preset.outMs ? 'ease-out' : curve.easing, fill: 'forwards' });
-  let finished = false;
-  const finish = () => { if (finished) return; finished = true; done(); };
-  animation.onfinish = finish; animation.oncancel = finish;
-  setTimeout(finish, ms + 80);
+  const targets = preset.targets ? [...el.querySelectorAll(preset.targets)] : [el];
+  const animations = targets.map(target => {
+    const to = reduced ? reducedFrames(preset.from) : preset.from;
+    const current = getComputedStyle(target);
+    const from = Object.fromEntries(Object.keys(to).map(name => [name, current[name]]));
+    for (const active of target.getAnimations()) if (!active.transitionProperty) active.cancel();
+    const duration = reduced || preset.fade ? hover.ms : 150;
+    return target.animate([from, to], { duration, easing: 'ease-out', fill: 'forwards' }).finished;
+  });
+  Promise.allSettled(animations).then(() => {
+    done();
+    window.dispatchEvent(new Event('mica-transition-end'));
+  });
 }
 
 function float(el) {

@@ -1,9 +1,11 @@
 using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -147,11 +149,11 @@ public sealed partial class SetupView : Grid
         return image;
     }
 
-    void Show(UIElement content, Motion.Edge edge = Motion.Edge.Bottom)
+    void Show(UIElement content)
     {
         page.Children.Clear();
         page.Children.Add(content);
-        Motion.Appear(content, edge, Motion.Panel);
+        Motion.Enter(content, delay: 0, rise: 0, scale: MotionTokens.Entrance.CardScale, fade: MotionTokens.Entrance.WindowFade);
     }
 
     /// <summary>Content of a page above an optional footer line; scrolls only if large text makes it taller than the window.</summary>
@@ -190,13 +192,11 @@ public sealed partial class SetupView : Grid
 
     string InstallTitle => InstallLayout.InstalledVersion() is null ? T("установить", "Установить") : T("обновить", "Обновить");
 
-    void ShowWelcome() => ShowWelcome(Motion.Edge.Bottom);
-
-    void ShowWelcome(Motion.Edge edge)
+    void ShowWelcome()
     {
         var installed = InstallLayout.InstalledVersion();
         var stack = Column(56);
-        stack.Children.Add(Hero("mica", T("браузер, в котором вкладки не перезагружаются, когда вы к ним возвращаетесь", "Браузер, в котором вкладки не перезагружаются, когда вы к ним возвращаетесь"), out var icon));
+        stack.Children.Add(Hero("mica", T("браузер, в котором вкладки не перезагружаются, когда вы к ним возвращаетесь", "Браузер, в котором вкладки не перезагружаются, когда вы к ним возвращаетесь"), out _));
         var install = Primary(InstallTitle, "setup.install");
         install.Click += () => _ = Install(update: false);
         var options = Secondary(T("параметры", "Параметры"), "setup.options");
@@ -204,8 +204,7 @@ public sealed partial class SetupView : Grid
         stack.Children.Add(Ui.V(Space.Normal, install, options));
         var note = Ui.Text((installed is null ? "" : T("установлена версия ", "Установлена версия ") + installed + ". ") + T("установка только для вашей учётной записи, права администратора не нужны. версия ", "Установка только для вашей учётной записи, права администратора не нужны. Версия ") + version, 11.5, Palette.Text3.Brush(), wrap: true);
         note.HorizontalAlignment = HorizontalAlignment.Center; note.TextAlignment = TextAlignment.Center;
-        Show(Layout(stack, note.Margin(48, 0, 48, 20)), edge);
-        if (edge == Motion.Edge.Bottom) { icon.Opacity = 0; Motion.Appear(icon, Motion.Edge.None, new Spring(0.5, 0.7)); }
+        Show(Layout(stack, note.Margin(48, 0, 48, 20)));
     }
 
     /// <summary>Options are a page of their own: opened inline they fell below the window edge, where nobody saw them.</summary>
@@ -231,9 +230,9 @@ public sealed partial class SetupView : Grid
         var install = Primary(InstallTitle, "setup.install");
         install.Click += () => _ = Install(update: false);
         var back = Secondary(T("назад", "Назад"), "setup.back");
-        back.Click += () => ShowWelcome(Motion.Edge.Leading);
+        back.Click += ShowWelcome;
         stack.Children.Add(Ui.V(Space.Normal, install, back));
-        Show(Layout(stack), Motion.Edge.Trailing);
+        Show(Layout(stack));
     }
 
     void ShowRuntime()
@@ -270,11 +269,32 @@ public sealed partial class SetupView : Grid
         track.Children.Add(Ui.Rounded(3, Palette.Track.Brush()));
         var fill = Ui.Rounded(3, Look.Primary);
         track.Children.Add(fill);
+        var fillVisual = ElementCompositionPreview.GetElementVisual(fill);
+        var compositor = fillVisual.Compositor;
+        var clip = compositor.CreateInsetClip();
+        clip.RightInset = (float)track.Width;
+        fillVisual.Clip = clip;
+        var easeOut = compositor.CreateCubicBezierEasingFunction(Vector2.Zero, new Vector2(0.58f, 1));
+
+        void SetProgress(int percent)
+        {
+            var inset = (float)(track.Width * (100 - percent) / 100);
+            if (Motion.Reduced)
+            {
+                clip.StopAnimation(nameof(InsetClip.RightInset));
+                clip.RightInset = inset;
+                return;
+            }
+            var animation = compositor.CreateScalarKeyFrameAnimation();
+            animation.Duration = TimeSpan.FromMilliseconds(200);
+            animation.InsertKeyFrame(1, inset, easeOut);
+            clip.StartAnimation(nameof(InsetClip.RightInset), animation);
+        }
+
         var status = Ui.Text(T("готовим файлы…", "Готовим файлы…"), 12, Palette.Text3.Brush()); status.HorizontalAlignment = HorizontalAlignment.Center;
         AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         stack.Children.Add(Ui.V(Space.Normal, track, status));
-        Show(Layout(stack), Motion.Edge.Trailing);
-        Motion.Stretch(fill, 0, Motion.Snappy);
+        Show(Layout(stack));
         try
         {
             using var payload = typeof(SetupView).Assembly.GetManifestResourceStream("mica.payload.zip") ?? throw new InvalidDataException(T("в этой сборке установщика нет файлов mica", "В этой сборке установщика нет файлов mica"));
@@ -290,7 +310,7 @@ public sealed partial class SetupView : Grid
                 var percent = p.Total > 0 ? (int)(p.Done * 100 / p.Total) : 0;
                 if (percent == shown) return;
                 shown = percent;
-                Motion.Stretch(fill, percent / 100.0, Motion.Snappy);
+                SetProgress(percent);
                 status.Text = T("распаковка ", "Распаковка ") + percent + "%";
             });
             var bytes = await Task.Run(() => Payload.Extract(payload, folder, progress, CancellationToken.None));
@@ -300,7 +320,6 @@ public sealed partial class SetupView : Grid
             DefaultBrowser.Register(exe);
             Shortcuts.Create(InstallLayout.StartMenuShortcut, exe, "mica");
             if (desktop) Shortcuts.Create(InstallLayout.DesktopShortcut, exe, "mica");
-            Motion.Stretch(fill, 1, Motion.Snappy);
             if (update)
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = folder });
@@ -333,9 +352,7 @@ public sealed partial class SetupView : Grid
         var close = Secondary(T("закрыть", "Закрыть"), "setup.close");
         close.Click += () => app.Exit();
         stack.Children.Add(Ui.V(Space.Normal, open, close));
-        Show(Layout(stack), Motion.Edge.Trailing);
-        check.Opacity = 0;
-        Motion.Appear(check, Motion.Edge.None, new Spring(0.45, 0.6));
+        Show(Layout(stack));
     }
 
     void ShowError(string message)

@@ -272,8 +272,6 @@ public sealed partial class Tab : Observable
     public void GoBack() { if (Core?.CanGoBack == true) { Error = null; fileHistoryNavigation = true; Core.GoBack(); } }
     public void GoForward() { if (Core?.CanGoForward == true) { Error = null; fileHistoryNavigation = true; Core.GoForward(); } }
 
-    public void SetVisible(bool visible) { if (WebView is not null) WebView.Visibility = visible ? Visibility.Visible : Visibility.Collapsed; }
-
     /// <summary>The WinUI WebView2 has no zoom factor, so page zoom is CSS zoom on the document, re-applied after
     /// each navigation. Ctrl+wheel and pinch still use Chromium's own zoom.</summary>
     public void SetZoom(double zoom)
@@ -305,14 +303,21 @@ public sealed partial class Tab : Observable
             CoreWebView2WebResourceContext.Websocket => "websocket", CoreWebView2WebResourceContext.Ping => "ping", _ => "other"
         };
         var top = Url ?? sender.Source;
-        var mainFrame = type == "document" && e.Request.Uri.Split('#')[0] == top.Split('#')[0];
-        var block = store.UBlock.Rules?.ShouldBlock(e.Request.Uri, top, type, mainFrame, store.Preferences.BlockingExceptions)
-            ?? (type != "document" && store.Blocker.ShouldBlock(e.Request.Uri, top));
+        var uri = e.Request.Uri;
+        var mainFrame = type == "document" && WithoutFragment(uri).SequenceEqual(WithoutFragment(top));
+        var block = store.UBlock.Rules?.ShouldBlock(uri, top, type, mainFrame, store.Preferences.BlockingExceptions)
+            ?? (type != "document" && store.Blocker.ShouldBlock(uri, top));
         if (block)
         {
             e.Response = store.Engine.Environment?.CreateWebResourceResponse(null, 403, "Blocked by mica", "");
             if (e.Response is not null) BlockedRequestCount++;
         }
+    }
+
+    static ReadOnlySpan<char> WithoutFragment(string uri)
+    {
+        var fragment = uri.IndexOf('#');
+        return fragment < 0 ? uri.AsSpan() : uri.AsSpan(0, fragment);
     }
 
     void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs e)
@@ -599,7 +604,7 @@ public sealed partial class Tab : Observable
             if (item.Name is "saveAs" or "viewPageSource") continue;
             // Back and forward appear only when they lead somewhere, as on macOS.
             if (top && item.Name is "back" or "forward" && !item.IsEnabled) continue;
-            if (item.Kind == CoreWebView2ContextMenuItemKind.Separator) { list.Add(new JsonObject { ["divider"] = true }); continue; }
+            if (item.Kind == CoreWebView2ContextMenuItemKind.Separator) { list.Add((JsonNode)new JsonObject { ["divider"] = true }); continue; }
             var entry = new JsonObject { ["name"] = item.Name, ["title"] = PageMenuTitle(item, owner), ["enabled"] = item.IsEnabled };
             if (item.Kind == CoreWebView2ContextMenuItemKind.Submenu)
             {
@@ -612,7 +617,7 @@ public sealed partial class Tab : Observable
                 entry["command"] = item.CommandId;
                 if (item.Kind is CoreWebView2ContextMenuItemKind.CheckBox or CoreWebView2ContextMenuItemKind.Radio && item.IsChecked) entry["checked"] = true;
             }
-            list.Add(entry);
+            list.Add((JsonNode)entry);
         }
         return list;
     }

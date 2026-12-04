@@ -187,7 +187,7 @@ export function TabStrip(titleBand, width) {
         tabs.map((tab, index) => TabRow(tab, true, { width: each + 'px', transform: `translateX(${index * (each + gap)}px)` })),
         h('button', {
           class: 'strip-plus press', type: 'button', key: 'plus', title: withKeys(T("новая вкладка", "Новая вкладка"), 'tab'), 'aria-label': T("новая вкладка", "Новая вкладка"),
-          style: { transform: `translateX(${tabs.length * (each + gap)}px)` }, onClick: newTab,
+          style: { left: tabs.length * (each + gap) + 'px' }, onClick: newTab,
         }, icon('plus', 12)))));
 }
 

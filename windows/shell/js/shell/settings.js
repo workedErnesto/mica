@@ -388,10 +388,9 @@ export function Transfer() {
   const t = S().importer || { browsers: [] };
   return [
     Group(T("браузеры на этом компьютере", "Браузеры на этом компьютере"), t.browsers.length
-      ? t.browsers.map(browser => Setting(browser.name, h('span', { class: 'row', style: { gap: '8px' } },
-          browser.profiles.length > 1 ? Segmented(browser.selected, browser.profiles.map(profile => ({ value: profile.path, title: profile.name })), value => send('import.profile', { browser: browser.id, path: value }), { compact: true, label: browser.name }) : null,
-          Button(t.running === browser.id ? T("переносим…", "Переносим…") : T("перенести", "Перенести"), { compact: true, kind: 'primary', disabled: !!t.running, onClick: () => send('import.run', { browser: browser.id }) })),
-          { detail: browser.result || browser.detail || null, key: browser.id }))
+      ? t.browsers.map(browser => Setting(browser.name,
+          Button(browser.running ? T("переносим…", "Переносим…") : T("перенести", "Перенести"), { compact: true, kind: 'primary', disabled: t.running, onClick: () => send('import.run', { browser: browser.id }) }),
+          { detail: browser.detail, key: browser.id }))
       : [h('div', { class: 'setting muted', key: 'none' }, T("другие браузеры не найдены", "Другие браузеры не найдены"))],
       { footnote: T("переносятся история и закладки. пароли, cookie и расширения не переносятся.", "Переносятся история и закладки. Пароли, cookie и расширения не переносятся."), key: 'browsers' }),
     t.message ? h('div', { class: cx('lib-note', { danger: t.failed }), key: 'message' }, t.message) : null,

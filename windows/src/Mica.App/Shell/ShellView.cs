@@ -21,6 +21,10 @@ public sealed partial class ShellView : Grid
     bool ready, scheduled;
     readonly int seed = Random.Shared.Next(1000);
     string? librarySent, settingsSent;
+    LibraryPanel? libraryPanel;
+    bool libraryDark, libraryDirty = true;
+    int previewGeneration;
+    byte[]? pagePreview;
     public event Action<JsonElement>? LayoutReported;
     public event Action? Ready;
 
@@ -32,11 +36,10 @@ public sealed partial class ShellView : Grid
         Children.Add(view);
         Observable.Touched += Schedule;
         var store = browser.Store;
-        store.PreferencesUpdated += Schedule; store.ProfilesChanged += Schedule; store.BookmarksChanged += Schedule;
-        store.HistoryChanged += Schedule; store.PermissionsChanged += Schedule; store.DownloadsChanged += Schedule;
+        store.PreferencesUpdated += Schedule; store.ProfilesChanged += Schedule; store.BookmarksChanged += InvalidateLibrary;
+        store.HistoryChanged += InvalidateLibrary; store.PermissionsChanged += Schedule; store.DownloadsChanged += Schedule;
         store.Extensions.Changed += Schedule; store.Importer.Changed += Schedule; store.Passwords.Changed += Schedule; store.Blocker.Changed += Schedule; store.UBlock.Changed += Schedule;
-        browser.Favicons.Changed += Schedule;
-        if (!browser.PrivateMode) store.Favicons.Changed += Schedule;
+        browser.Favicons.Changed += InvalidateLibrary;
         browser.FocusAddressRequested += () => Event("focusAddress");
         browser.MenuRequested += () => Event("menu");
         browser.SaveMenuRequested += () => Event("saveMenu");
@@ -51,15 +54,28 @@ public sealed partial class ShellView : Grid
     {
         Observable.Touched -= Schedule;
         var store = browser.Store;
-        store.PreferencesUpdated -= Schedule; store.ProfilesChanged -= Schedule; store.BookmarksChanged -= Schedule;
-        store.HistoryChanged -= Schedule; store.PermissionsChanged -= Schedule; store.DownloadsChanged -= Schedule;
+        store.PreferencesUpdated -= Schedule; store.ProfilesChanged -= Schedule; store.BookmarksChanged -= InvalidateLibrary;
+        store.HistoryChanged -= InvalidateLibrary; store.PermissionsChanged -= Schedule; store.DownloadsChanged -= Schedule;
         store.Extensions.Changed -= Schedule; store.Importer.Changed -= Schedule; store.Passwords.Changed -= Schedule; store.Blocker.Changed -= Schedule; store.UBlock.Changed -= Schedule;
-        browser.Favicons.Changed -= Schedule;
-        if (!browser.PrivateMode) store.Favicons.Changed -= Schedule;
+        browser.Favicons.Changed -= InvalidateLibrary;
         view.Close();
     }
 
     public static string Folder => Path.Combine(AppContext.BaseDirectory, "shell");
+
+    public void SetPagePreview(int generation, byte[] png)
+    {
+        previewGeneration = generation;
+        pagePreview = png;
+        Event("pagePreview", new JsonObject { ["generation"] = generation });
+    }
+
+    public void ClearPagePreview()
+    {
+        if (pagePreview is null) return;
+        pagePreview = null;
+        Event("pagePreview");
+    }
 
     async Task StartAsync()
     {
@@ -103,7 +119,12 @@ public sealed partial class ShellView : Grid
         if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Host != "mica.icons") return;
         byte[]? png = null;
         var path = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
-        if (path.StartsWith("app/", StringComparison.Ordinal))
+        var preview = path.StartsWith("preview/", StringComparison.Ordinal);
+        if (preview)
+        {
+            if (int.TryParse(path.AsSpan(8), out var generation) && generation == previewGeneration) png = pagePreview;
+        }
+        else if (path.StartsWith("app/", StringComparison.Ordinal))
         {
             if (Appearance.AppIcons.Png(path[4..]) is { } file) png = File.ReadAllBytes(file);
         }
@@ -117,7 +138,7 @@ public sealed partial class ShellView : Grid
         if (environment is null) return;
         if (png is null) { e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", ""); return; }
         var stream = new MemoryStream(png).AsRandomAccessStream();
-        e.Response = environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: image/png\r\nCache-Control: max-age=31536000");
+        e.Response = environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: image/png\r\nCache-Control: " + (preview ? "no-store" : "max-age=31536000"));
     }
 
     async void OnMessage(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -129,12 +150,15 @@ public sealed partial class ShellView : Grid
             using var document = JsonDocument.Parse(e.WebMessageAsJson);
             var root = document.RootElement;
             var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-            var args = root.TryGetProperty("args", out var a) ? a.Clone() : default;
+            var args = root.TryGetProperty("args", out var a) ? a : default;
             switch (name)
             {
                 case "shell.hello": ready = true; librarySent = null; settingsSent = null; Push(); return;
                 case "shell.ready": Ready?.Invoke(); return;
                 case "layout": LayoutReported?.Invoke(args); return;
+                case "preview.ready":
+                    if (args.TryGetProperty("generation", out var generation) && generation.TryGetInt32(out var idReady)) window.PagePreviewReady(idReady);
+                    return;
                 case "find.run": lastFind = args.TryGetProperty("query", out var q) ? q.GetString() ?? "" : ""; break;
             }
             var reply = await ShellCommands.Run(browser, name, args);
@@ -153,19 +177,39 @@ public sealed partial class ShellView : Grid
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { scheduled = false; Push(); });
     }
 
+    void InvalidateLibrary()
+    {
+        libraryDirty = true;
+        Schedule();
+    }
+
+    JsonObject? LibraryUpdate(ShellState.Look look)
+    {
+        var panel = browser.Panel;
+        // History and bookmarks change through store events. Downloads can report progress independently.
+        if (librarySent is not null && panel == libraryPanel && !libraryDirty && look.Dark == libraryDark &&
+            panel is null or LibraryPanel.Bookmarks or LibraryPanel.History) return null;
+
+        var library = ShellState.Library(browser, look);
+        var text = library.ToJsonString();
+        libraryPanel = panel;
+        libraryDark = look.Dark;
+        libraryDirty = false;
+        if (text == librarySent) return null;
+        librarySent = text;
+        return library;
+    }
+
     void Push()
     {
         if (!ready || core is null || browser.Window is null) return;
         var look = ShellState.LookOf(browser);
-        var library = ShellState.Library(browser, look);
-        var libraryText = library.ToJsonString();
+        var library = LibraryUpdate(look);
         var open = browser.ShowSettings || browser.ShowOnboarding;
         var settings = open ? ShellState.Settings(browser, look) : null;
         var settingsText = settings?.ToJsonString();
-        var state = ShellState.Build(browser, window, look, seed,
-            libraryText == librarySent ? null : library,
+        var state = ShellState.Build(browser, window, look, seed, library,
             settingsText is null || settingsText == settingsSent ? null : settings);
-        librarySent = libraryText;
         if (settingsText is not null) settingsSent = settingsText;
         window.ApplyLook(look);
         Post(new JsonObject { ["type"] = "state", ["state"] = state });

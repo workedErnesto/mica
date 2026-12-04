@@ -61,7 +61,7 @@ export function closeCommandBar() { send('commandBar', { on: false }); }
 export function CommandBar() {
   const box = ui.command;
   const choose = entry => { activate(entry); closeCommandBar(); };
-  return h('div', { class: 'command-layer', key: 'command', enter: 'fade', exit: { name: 'fade', float: false } },
+  return h('div', { class: 'command-layer', key: 'command', enter: 'fade', exit: { name: 'command', float: false, targets: '.command' } },
     h('div', { class: 'command-scrim', onPointerDown: closeCommandBar }),
     h('div', { class: 'command raised', role: 'dialog', 'aria-label': T("адресная строка", "Адресная строка"), enter: 'command' },
       h('div', { class: 'command-field' },

@@ -31,15 +31,15 @@ def cs_argb(value):
     return f'0x{round(alpha * 255):02X}{rgb:06X}'
 
 def generate():
-    tokens = json.loads((shared / 'tokens.json').read_text())
+    tokens = json.loads((shared / 'tokens.json').read_text(encoding='utf-8'))
     out = {}
-    compiler = (shared / 'blocking/compiler.mjs').read_text().rstrip()
+    compiler = (shared / 'blocking/compiler.mjs').read_text(encoding='utf-8').rstrip()
     out['macos/Sources/MicaApp/Blocking/UBlockCompiler.swift'] = '// ' + HEADER.format(src='blocking/compiler.mjs') + '\nimport Foundation\n\nenum UBlockCompiler {\n    static let version = "2"\n    static let module = #"""\n' + compiler + '\n"""#\n}\n'
-    version = (shared / 'version.txt').read_text().strip()
+    version = (shared / 'version.txt').read_text(encoding='utf-8').strip()
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         sys.exit('shared/version.txt must contain a three-part numeric version')
     for path in ('macos/Resources/App/Info.plist', 'macos/Sources/MicaDockTile/Info.plist'):
-        plist = (root / path).read_text()
+        plist = (root / path).read_text(encoding='utf-8')
         updated, count = re.subn(r'(<key>CFBundleShortVersionString</key>\s*<string>)[^<]+(</string>)',
                                  lambda match: match.group(1) + version + match.group(2), plist)
         if count != 1: sys.exit(f'{path}: expected one CFBundleShortVersionString')
@@ -167,7 +167,7 @@ public static class MotionTokens
     out['windows/src/Mica.Design/Tokens/TypeScale.g.cs'] = cs + '/// <summary>Font sizes in DIPs, equal to points on macOS.</summary>\npublic static class TypeScale\n{\n' + ''.join(
         f'    public const double {k[0].upper() + k[1:]} = {num(v)};\n' for k, v in sizes.items()) + '}\n'
     # Profile icon pack and background presets
-    profiles = json.loads((shared / 'profiles.json').read_text())
+    profiles = json.loads((shared / 'profiles.json').read_text(encoding='utf-8'))
     phead = '// ' + HEADER.format(src='profiles.json') + '\n'
     def swift_list(items): return '[' + ', '.join(f'"{i}"' for i in items) + ']'
     def cs_list(items): return '[' + ', '.join(f'"{i}"' for i in items) + ']'
@@ -193,7 +193,7 @@ public static class ProfileCatalog
 }}
 '''
     # English text
-    rows =(shared / 'strings' / 'en.txt').read_text().split('\n')
+    rows =(shared / 'strings' / 'en.txt').read_text(encoding='utf-8').split('\n')
     seen = set()
     for number, row in enumerate(rows, 1):
         if not row: continue
@@ -247,8 +247,8 @@ public enum English {
     out['windows/shell/css/tokens.g.css'] = '\n'.join(css)
     plain = {group: {key: value_doc(entry)[0] for key, entry in tokens[group].items()} for group in ('chrome', 'space', 'radius')}
     motion = {key: ({k: v for k, v in value.items() if k != 'doc'} if isinstance(value, dict) else value) for key, value in m.items()}
-    keymap = json.loads((shared / 'keymap.json').read_text())['commands']
-    glyphs = json.loads((shared / 'glyphs.json').read_text())
+    keymap = json.loads((shared / 'keymap.json').read_text(encoding='utf-8'))['commands']
+    glyphs = json.loads((shared / 'glyphs.json').read_text(encoding='utf-8'))
     glyph_names = sorted(glyphs['glyphs'])
     js = '// ' + HEADER.format(src='tokens.json, keymap.json, profiles.json, glyphs.json and version.txt') + '\n'
     js += 'export const version = ' + json.dumps(version) + ';\n'
@@ -269,7 +269,7 @@ public enum English {
         '// English interface text keyed by the regular Russian variant: [lowercase style, regular].\n'
         'export const english = ' + json.dumps(table, ensure_ascii=False, indent=0) + ';\n')
     # A small offline icon catalog shared by both native hosts. The artwork stays in shared/favicons/.
-    favicon_catalog = json.loads((shared / 'favicons/catalog.json').read_text())
+    favicon_catalog = json.loads((shared / 'favicons/catalog.json').read_text(encoding='utf-8'))
     favicon_sites, favicon_pixels = favicon_catalog['sites'], favicon_catalog['pixels']
     if not isinstance(favicon_pixels, int) or not 32 <= favicon_pixels <= 256: sys.exit('invalid shared favicon size')
     favicon_files = {host: entry['file'] for host, entry in favicon_sites.items()}
@@ -287,10 +287,10 @@ def main():
     stale = []
     for relative, text in generate().items():
         path = root / relative
-        if path.exists() and path.read_text() == text: continue
+        if path.exists() and path.read_text(encoding='utf-8') == text: continue
         if check: stale.append(relative); continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding='utf-8')
         print('wrote', relative)
     if stale:
         sys.exit('generated files differ from shared/, run scripts/generate.py:\n  ' + '\n  '.join(stale))
